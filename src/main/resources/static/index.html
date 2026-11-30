@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Developer console · APIBridge</title>
+    <link rel="stylesheet" href="/dashboard.css">
+    <script src="/dashboard.js" defer></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="site-header-inner">
+            <a class="brand" href="/" aria-label="APIBridge home">
+                <span class="brand-mark" aria-hidden="true">[↔]</span> APIBridge
+            </a>
+            <a class="contract-link" href="/openapi.yaml">OpenAPI contract <span aria-hidden="true">↗</span></a>
+        </div>
+    </header>
+    <main class="page">
+        <div class="page-heading">
+            <div>
+                <h1>Developer console</h1>
+                <p>Approve Orders operations for MCP clients and review tool calls.</p>
+            </div>
+            <span class="connection-status" id="access-status">Operator disconnected</span>
+        </div>
+        <div class="layout">
+            <section class="panel operations" aria-labelledby="operations-heading">
+                <div class="panel-header">
+                    <div>
+                        <h2 id="operations-heading">Operations</h2>
+                        <p>Bundled Orders OpenAPI contract</p>
+                    </div>
+                    <button class="primary" id="import-demo" type="button" disabled>Import Orders</button>
+                </div>
+                <div class="empty" id="operations-empty">Connect as an operator to view operations.</div>
+                <div class="table-scroll" id="operations-content" hidden>
+                    <table>
+                        <thead><tr><th scope="col">Operation</th><th scope="col">MCP tool</th><th scope="col">Approval</th></tr></thead>
+                        <tbody id="operations-rows"></tbody>
+                    </table>
+                </div>
+            </section>
+            <aside class="utilities" aria-label="Connection settings">
+                <section class="panel compact" aria-labelledby="access-heading">
+                    <h2 id="access-heading">Operator access</h2>
+                    <form id="connect-form">
+                        <label for="admin-token">Admin bearer token</label>
+                        <input id="admin-token" type="password" autocomplete="off" spellcheck="false" required>
+                        <button class="primary" id="connect" type="submit">Connect</button>
+                    </form>
+                    <button id="disconnect" type="button" hidden>Disconnect</button>
+                    <p class="feedback" id="access-feedback" role="status"></p>
+                </section>
+                <section class="panel compact" aria-labelledby="mcp-heading">
+                    <h2 id="mcp-heading">MCP connection</h2>
+                    <label for="mcp-url">Streamable HTTP endpoint</label>
+                    <div class="copy-group">
+                        <input id="mcp-url" readonly>
+                        <button id="copy-endpoint" type="button">Copy</button>
+                    </div>
+                    <p>Use the tool bearer token in your MCP client.</p>
+                </section>
+            </aside>
+            <section class="panel audit" aria-labelledby="audit-heading">
+                <div class="panel-header">
+                    <div>
+                        <h2 id="audit-heading">Invocation audit</h2>
+                        <p>Latest 100 tool handler outcomes</p>
+                    </div>
+                    <button id="refresh" type="button" disabled>Refresh</button>
+                </div>
+                <div class="empty" id="audit-empty">Connect as an operator to view the audit.</div>
+                <div class="table-scroll" id="audit-content" hidden>
+                    <table>
+                        <thead><tr><th scope="col">Time</th><th scope="col">Tool</th><th scope="col">Outcome</th><th scope="col">Duration</th></tr></thead>
+                        <tbody id="audit-rows"></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

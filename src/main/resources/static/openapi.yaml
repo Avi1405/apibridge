@@ -1,0 +1,140 @@
+openapi: 3.0.3
+info:
+  title: APIBridge Management API
+  version: 0.1.0
+  description: Import the bundled Orders contract, manage approvals, and inspect invocation outcomes.
+servers:
+  - url: http://127.0.0.1:8080
+security:
+  - AdminBearer: []
+paths:
+  /api/v1/imports/demo:
+    post:
+      operationId: importDemo
+      summary: Import the bundled Orders contract. Repeated imports preserve approval.
+      responses:
+        '200': {$ref: '#/components/responses/Catalog'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '500': {$ref: '#/components/responses/Problem'}
+  /api/v1/operations:
+    get:
+      operationId: listOperations
+      summary: List imported operations and their approval state.
+      responses:
+        '200': {$ref: '#/components/responses/Catalog'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+  /api/v1/operations/{operationId}/approval:
+    put:
+      operationId: setApproval
+      summary: Approve or revoke an eligible operation.
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              additionalProperties: false
+              properties:
+                approved: {type: boolean}
+      responses:
+        '200':
+          description: Updated operation
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Operation'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/Problem'}
+        '415': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '500': {$ref: '#/components/responses/Problem'}
+  /api/v1/audit:
+    get:
+      operationId: listAudit
+      summary: List the latest tool handler outcomes, newest first.
+      responses:
+        '200':
+          description: Audit snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    maxItems: 100
+                    items: {$ref: '#/components/schemas/AuditEvent'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+  responses:
+    Catalog:
+      description: Current catalog
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Catalog'}
+    Unauthorized:
+      description: Operator bearer missing or invalid
+      headers:
+        WWW-Authenticate:
+          schema: {type: string, example: Bearer}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Problem:
+      description: Management request failed
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+  schemas:
+    Catalog:
+      type: object
+      required: [imported, operations]
+      properties:
+        imported: {type: boolean}
+        operations:
+          type: array
+          items: {$ref: '#/components/schemas/Operation'}
+    Operation:
+      type: object
+      required: [operationId, method, path, eligible, approved]
+      properties:
+        operationId: {type: string}
+        method: {type: string, enum: [GET, POST]}
+        path: {type: string}
+        eligible: {type: boolean}
+        approved: {type: boolean}
+        toolName: {type: string, example: orders_getOrder}
+    AuditEvent:
+      type: object
+      required: [invocationId, occurredAt, tool, outcome, durationMs]
+      properties:
+        invocationId: {type: string, format: uuid}
+        occurredAt: {type: string, format: date-time}
+        tool: {type: string}
+        outcome: {type: string, example: SUCCESS}
+        durationMs: {type: integer, format: int64, minimum: 0}
+    Problem:
+      type: object
+      required: [type, title, status, detail, code]
+      properties:
+        type: {type: string, example: 'about:blank'}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        code: {type: string}

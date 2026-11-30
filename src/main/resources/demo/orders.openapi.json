@@ -1,0 +1,49 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Synthetic Orders API", "version": "1.0.0"},
+  "paths": {
+    "/orders/{orderId}": {
+      "get": {
+        "operationId": "getOrder",
+        "summary": "Get a synthetic order",
+        "parameters": [
+          {
+            "name": "orderId", "in": "path", "required": true,
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$", "minLength": 1, "maxLength": 32}
+          },
+          {
+            "name": "tag", "in": "query",
+            "schema": {"type": "string", "minLength": 1, "maxLength": 64}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synthetic order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id", "status", "totalCents"],
+                  "properties": {
+                    "id": {"type": "string"},
+                    "status": {"type": "string"},
+                    "totalCents": {"type": "integer", "minimum": 0},
+                    "tag": {"type": "string"}
+                  }
+                }
+              }
+            }
+          },
+          "404": {"description": "Order not found"}
+        }
+      }
+    },
+    "/orders": {
+      "post": {
+        "operationId": "createOrder",
+        "summary": "Create an order",
+        "responses": {"405": {"description": "Writes are disabled in the demo"}}
+      }
+    }
+  }
+}

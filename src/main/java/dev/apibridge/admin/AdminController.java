@@ -1,0 +1,91 @@
+package dev.apibridge.admin;
+
+import java.io.IOException;
+import java.util.List;
+
+import com.fasterxml.jackson.core.JacksonException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.apibridge.catalog.OperationCatalog;
+import dev.apibridge.execution.InvocationAudit;
+import dev.apibridge.mcp.OrdersToolServer;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1")
+class AdminController {
+    private static final int MAX_APPROVAL_BYTES = 1024;
+    private final OperationCatalog catalog;
+    private final OrdersToolServer tools;
+    private final InvocationAudit audit;
+    private final ObjectMapper json;
+
+    AdminController(OperationCatalog catalog, OrdersToolServer tools, InvocationAudit audit, ObjectMapper json) {
+        this.catalog = catalog;
+        this.tools = tools;
+        this.audit = audit;
+        this.json = json;
+    }
+
+    @PostMapping("/imports/demo")
+    OperationCatalog.Snapshot importDemo() throws IOException {
+        return catalog.importDemo();
+    }
+
+    @GetMapping("/operations")
+    OperationCatalog.Snapshot listOperations() {
+        return catalog.snapshot();
+    }
+
+    @PutMapping("/operations/{operationId}/approval")
+    OperationCatalog.OperationView setApproval(@PathVariable String operationId, HttpServletRequest request)
+            throws IOException {
+        if (!isJson(request.getContentType())) {
+            throw new ApiProblem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
+                    "Send a JSON approval object with Content-Type application/json.");
+        }
+        byte[] body = request.getInputStream().readNBytes(MAX_APPROVAL_BYTES + 1);
+        if (body.length > MAX_APPROVAL_BYTES) {
+            throw new ApiProblem(HttpStatus.PAYLOAD_TOO_LARGE, "APPROVAL_TOO_LARGE", "Use a small approval object.");
+        }
+        try {
+            var approval = json.readTree(body);
+            if (approval != null && approval.isObject() && approval.size() == 1
+                    && approval.path("approved").isBoolean()) {
+                return tools.setApproval(operationId, approval.get("approved").booleanValue());
+            }
+        } catch (JacksonException e) {
+            throw invalidApproval();
+        }
+        throw invalidApproval();
+    }
+
+    @GetMapping("/audit")
+    AuditSnapshot listAudit() {
+        return new AuditSnapshot(audit.latest());
+    }
+
+    private ApiProblem invalidApproval() {
+        return new ApiProblem(HttpStatus.BAD_REQUEST, "INVALID_APPROVAL", "Provide one boolean property named approved.");
+    }
+
+    private boolean isJson(String contentType) {
+        if (contentType == null) {
+            return false;
+        }
+        try {
+            return MediaType.APPLICATION_JSON.equalsTypeAndSubtype(MediaType.parseMediaType(contentType));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    record AuditSnapshot(List<InvocationAudit.Event> events) {}
+}

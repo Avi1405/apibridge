@@ -1,0 +1,190 @@
+"use strict";
+
+const byId = id => document.getElementById(id);
+const access = byId("access-status");
+const tokenInput = byId("admin-token");
+const importButton = byId("import-demo");
+const refreshButton = byId("refresh");
+const connectButton = byId("connect");
+const disconnectButton = byId("disconnect");
+const endpoint = byId("mcp-url");
+endpoint.value = new URL("/mcp", location.origin).href;
+
+let operatorToken = "";
+let busy = false;
+let catalog = { imported: false, operations: [] };
+let audit = [];
+
+async function request(path, options = {}) {
+    const headers = { Authorization: "Bearer " + operatorToken };
+    if (options.body) headers["Content-Type"] = "application/json";
+    const response = await fetch("/api/v1" + path, { ...options, headers, credentials: "omit" });
+    const body = await response.json();
+    if (!response.ok) {
+        if (response.status === 401) disconnect();
+        throw new Error(body.detail || "The request could not be completed.");
+    }
+    return body;
+}
+
+function message(text, error = false) {
+    const feedback = byId("access-feedback");
+    feedback.textContent = text;
+    feedback.dataset.error = String(error);
+}
+
+function disconnect() {
+    operatorToken = "";
+    catalog = { imported: false, operations: [] };
+    audit = [];
+    tokenInput.value = "";
+    render();
+}
+
+function cell(row, value, code = false) {
+    const td = row.insertCell();
+    if (code) {
+        const element = document.createElement("code");
+        element.textContent = value;
+        td.append(element);
+    } else {
+        td.textContent = value;
+    }
+    return td;
+}
+
+function showRows(section, hasRows, emptyMessage) {
+    byId(section + "-content").hidden = !hasRows;
+    const empty = byId(section + "-empty");
+    empty.hidden = hasRows;
+    empty.textContent = emptyMessage;
+    const rows = byId(section + "-rows");
+    rows.replaceChildren();
+    return rows;
+}
+
+function render() {
+    const connected = Boolean(operatorToken);
+    access.textContent = connected ? "Operator connected" : "Operator disconnected";
+    access.classList.toggle("connected", connected);
+    byId("connect-form").hidden = connected;
+    disconnectButton.hidden = !connected;
+    disconnectButton.disabled = busy;
+    connectButton.disabled = busy;
+    importButton.disabled = !connected || busy || catalog.imported;
+    importButton.textContent = catalog.imported ? "Orders imported" : "Import Orders";
+    refreshButton.disabled = !connected || busy;
+
+    const rows = showRows("operations", catalog.operations.length > 0, connected
+        ? "Import the bundled Orders contract to load operations."
+        : "Connect as an operator to view operations.");
+    for (const operation of catalog.operations) {
+        const row = rows.insertRow();
+        const path = cell(row, operation.path, true);
+        const method = document.createElement("span");
+        method.className = operation.method === "GET" ? "method" : "method write";
+        method.textContent = operation.method;
+        path.prepend(method);
+        cell(row, operation.toolName || "—", Boolean(operation.toolName));
+        const approval = cell(row, "");
+        const state = document.createElement("span");
+        state.className = operation.approved ? "status success" : "status";
+        state.textContent = operation.eligible ? (operation.approved ? "Approved" : "Pending") : "Ineligible";
+        approval.append(state);
+        if (operation.eligible) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.disabled = busy;
+            button.textContent = operation.approved ? "Revoke" : "Approve";
+            button.setAttribute("aria-label", button.textContent + " " + operation.operationId);
+            button.addEventListener("click", () => run(async () => {
+                const updated = await request("/operations/" + encodeURIComponent(operation.operationId) + "/approval", {
+                    method: "PUT",
+                    body: JSON.stringify({ approved: !operation.approved })
+                });
+                catalog.operations = catalog.operations.map(item =>
+                    item.operationId === updated.operationId ? updated : item);
+                message(updated.approved ? "Operation approved. Refresh tools in your MCP client." : "Operation revoked.");
+            }));
+            approval.append(button);
+        }
+    }
+
+    const events = showRows("audit", audit.length > 0, connected
+        ? "Tool outcomes will appear here after an MCP call."
+        : "Connect as an operator to view the audit.");
+    for (const event of audit) {
+        const row = events.insertRow();
+        row.title = "Invocation " + event.invocationId;
+        cell(row, new Date(event.occurredAt).toLocaleString());
+        cell(row, event.tool, true);
+        const outcome = cell(row, event.outcome, true);
+        if (event.outcome === "SUCCESS") outcome.classList.add("success");
+        cell(row, event.durationMs + " ms");
+    }
+}
+
+async function run(action) {
+    if (busy) return;
+    busy = true;
+    // Keep the login form available until credentials have been verified.
+    connectButton.disabled = true;
+    importButton.disabled = true;
+    refreshButton.disabled = true;
+    disconnectButton.disabled = true;
+    message("");
+    try {
+        await action();
+    } catch (error) {
+        message(error.message, true);
+    } finally {
+        busy = false;
+        render();
+    }
+}
+
+async function load() {
+    const [nextCatalog, nextAudit] = await Promise.all([request("/operations"), request("/audit")]);
+    catalog = nextCatalog;
+    audit = nextAudit.events;
+}
+
+byId("connect-form").addEventListener("submit", event => {
+    event.preventDefault();
+    run(async () => {
+        operatorToken = tokenInput.value.trim();
+        try {
+            await load();
+            tokenInput.value = "";
+            message("Operator authenticated.");
+        } catch (error) {
+            disconnect();
+            tokenInput.focus();
+            throw error;
+        }
+    });
+});
+
+disconnectButton.addEventListener("click", () => {
+    disconnect();
+    message("");
+    tokenInput.focus();
+});
+importButton.addEventListener("click", () => run(async () => {
+    catalog = await request("/imports/demo", { method: "POST" });
+    message("Orders contract imported.");
+}));
+refreshButton.addEventListener("click", () => run(load));
+
+byId("copy-endpoint").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    try {
+        await navigator.clipboard.writeText(endpoint.value);
+        button.textContent = "Copied";
+        setTimeout(() => { button.textContent = "Copy"; }, 1500);
+    } catch {
+        endpoint.select();
+    }
+});
+
+render();
