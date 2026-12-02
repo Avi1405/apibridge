@@ -1,9 +1,14 @@
 "use strict";
 
 const byId = id => document.getElementById(id);
+const MAX_OPENAPI_BYTES = 64 * 1024;
 const access = byId("access-status");
+const accessFeedback = byId("access-feedback");
 const tokenInput = byId("admin-token");
 const importButton = byId("import-demo");
+const uploadFile = byId("openapi-file");
+const uploadButton = byId("upload-openapi");
+const uploadFeedback = byId("upload-feedback");
 const refreshButton = byId("refresh");
 const connectButton = byId("connect");
 const disconnectButton = byId("disconnect");
@@ -27,8 +32,7 @@ async function request(path, options = {}) {
     return body;
 }
 
-function message(text, error = false) {
-    const feedback = byId("access-feedback");
+function message(text, error = false, feedback = accessFeedback) {
     feedback.textContent = text;
     feedback.dataset.error = String(error);
 }
@@ -38,6 +42,8 @@ function disconnect() {
     catalog = { imported: false, operations: [] };
     audit = [];
     tokenInput.value = "";
+    uploadFile.value = "";
+    message("", false, uploadFeedback);
     render();
 }
 
@@ -73,10 +79,12 @@ function render() {
     connectButton.disabled = busy;
     importButton.disabled = !connected || busy || catalog.imported;
     importButton.textContent = catalog.imported ? "Orders imported" : "Import Orders";
+    uploadFile.disabled = !connected || busy;
+    uploadButton.disabled = !connected || busy;
     refreshButton.disabled = !connected || busy;
 
     const rows = showRows("operations", catalog.operations.length > 0, connected
-        ? "Import the bundled Orders contract to load operations."
+        ? "Import the demo or upload an Orders contract to load operations."
         : "Connect as an operator to view operations.");
     for (const operation of catalog.operations) {
         const row = rows.insertRow();
@@ -124,19 +132,21 @@ function render() {
     }
 }
 
-async function run(action) {
+async function run(action, feedback = accessFeedback) {
     if (busy) return;
     busy = true;
     // Keep the login form available until credentials have been verified.
     connectButton.disabled = true;
     importButton.disabled = true;
+    uploadFile.disabled = true;
+    uploadButton.disabled = true;
     refreshButton.disabled = true;
     disconnectButton.disabled = true;
-    message("");
+    message("", false, feedback);
     try {
         await action();
     } catch (error) {
-        message(error.message, true);
+        message(error.message, true, feedback);
     } finally {
         busy = false;
         render();
@@ -174,6 +184,17 @@ importButton.addEventListener("click", () => run(async () => {
     catalog = await request("/imports/demo", { method: "POST" });
     message("Orders contract imported.");
 }));
+byId("upload-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const file = uploadFile.files[0];
+    if (!file) return;
+    run(async () => {
+        if (file.size > MAX_OPENAPI_BYTES) throw new Error("Choose a JSON file of 64 KiB or less.");
+        catalog = await request("/imports/openapi", { method: "POST", body: file });
+        uploadFile.value = "";
+        message("Orders contract uploaded.", false, uploadFeedback);
+    }, uploadFeedback);
+});
 refreshButton.addEventListener("click", () => run(load));
 
 byId("copy-endpoint").addEventListener("click", async event => {

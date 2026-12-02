@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: APIBridge Management API
   version: 0.1.0
-  description: Import the bundled Orders contract, manage approvals, and inspect invocation outcomes.
+  description: Import Orders OpenAPI contracts, manage approvals, and inspect invocation outcomes.
 servers:
   - url: http://127.0.0.1:8080
 security:
@@ -11,11 +11,61 @@ paths:
   /api/v1/imports/demo:
     post:
       operationId: importDemo
-      summary: Import the bundled Orders contract. Repeated imports preserve approval.
+      summary: Import the bundled Orders contract into an empty catalog.
+      description: If a catalog already exists, return it with its current approvals.
       responses:
         '200': {$ref: '#/components/responses/Catalog'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
+        '500': {$ref: '#/components/responses/Problem'}
+  /api/v1/imports/openapi:
+    post:
+      operationId: uploadOpenApi
+      summary: Replace the catalog with an Orders OpenAPI 3.0 JSON document.
+      description: |
+        Submit the raw JSON document as application/json, up to 65,536 bytes and 64 nesting levels.
+        This endpoint accepts uncompressed request bodies.
+        Include getOrder at GET /orders/{orderId} with the fixture's supported parameter schemas.
+        Only this operation can be approved. Server URLs and descriptions do not affect execution.
+        Successful replacements preserve approval for the unchanged fixture route.
+        Rejected uploads leave the catalog and approvals unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [openapi, info, paths]
+              properties:
+                openapi:
+                  type: string
+                  pattern: '^3\.0\.[0-9]+$'
+                info: {type: object}
+                paths: {type: object}
+      responses:
+        '200': {$ref: '#/components/responses/Catalog'}
+        '400':
+          description: Empty or malformed JSON, duplicate keys, trailing data, or excessive nesting (INVALID_JSON)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '413':
+          description: Request body exceeds 65,536 bytes (CONTRACT_TOO_LARGE)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '415':
+          description: Request body must be uncompressed application/json (UNSUPPORTED_MEDIA_TYPE)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '422':
+          description: Invalid OpenAPI document, unsupported version, reference, or incompatible Orders mapping (INVALID_OPENAPI)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         '500': {$ref: '#/components/responses/Problem'}
   /api/v1/operations:
     get:
@@ -115,7 +165,7 @@ components:
       required: [operationId, method, path, eligible, approved]
       properties:
         operationId: {type: string}
-        method: {type: string, enum: [GET, POST]}
+        method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, TRACE]}
         path: {type: string}
         eligible: {type: boolean}
         approved: {type: boolean}

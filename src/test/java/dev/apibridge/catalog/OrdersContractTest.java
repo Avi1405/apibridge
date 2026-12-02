@@ -30,10 +30,10 @@ class OrdersContractTest {
 
     @Test
     void rejectsMalformedDuplicateOversizedAndUnsupportedDocuments() throws IOException {
-        assertThatThrownBy(() -> read("{")).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> read("{")).isInstanceOf(OrdersContract.Rejected.class);
         assertThatThrownBy(() -> read("{\"openapi\":\"3.0.3\",\"openapi\":\"3.0.3\"}"))
-                .isInstanceOf(IOException.class);
-        assertThatThrownBy(() -> read(fixture() + "{}")).isInstanceOf(IOException.class);
+                .isInstanceOf(OrdersContract.Rejected.class);
+        assertThatThrownBy(() -> read(fixture() + "{}")).isInstanceOf(OrdersContract.Rejected.class);
         assertThatThrownBy(() -> read(" ".repeat(OrdersContract.MAX_BYTES + 1)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("size");
         assertThatThrownBy(() -> read(fixture().replace("3.0.3", "3.1.0")))

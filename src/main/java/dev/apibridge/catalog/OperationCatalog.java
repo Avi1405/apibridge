@@ -32,6 +32,25 @@ public class OperationCatalog {
         return snapshot();
     }
 
+    public Snapshot upload(InputStream input) throws IOException {
+        Map<String, OrdersContract.Entry> candidate;
+        try {
+            candidate = contract.read(input);
+        } catch (OrdersContract.Rejected rejection) {
+            HttpStatus status = switch (rejection.reason()) {
+                case INVALID_JSON -> HttpStatus.BAD_REQUEST;
+                case CONTRACT_TOO_LARGE -> HttpStatus.PAYLOAD_TOO_LARGE;
+                case INVALID_OPENAPI -> HttpStatus.UNPROCESSABLE_ENTITY;
+            };
+            throw new ApiProblem(status, rejection.reason().name(), rejection.getMessage());
+        }
+        synchronized (this) {
+            // Every valid import contains the same executable fixture route.
+            entries = candidate;
+            return snapshot();
+        }
+    }
+
     public synchronized Snapshot snapshot() {
         return new Snapshot(!entries.isEmpty(), entries.values().stream().map(this::view).toList());
     }

@@ -39,6 +39,16 @@ class AdminController {
         return catalog.importDemo();
     }
 
+    @PostMapping("/imports/openapi")
+    OperationCatalog.Snapshot uploadOpenApi(HttpServletRequest request) throws IOException {
+        String encoding = request.getHeader("Content-Encoding");
+        if (!isJson(request.getContentType()) || (encoding != null && !"identity".equalsIgnoreCase(encoding))) {
+            throw new ApiProblem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
+                    "Send an uncompressed OpenAPI JSON document with Content-Type application/json.");
+        }
+        return catalog.upload(request.getInputStream());
+    }
+
     @GetMapping("/operations")
     OperationCatalog.Snapshot listOperations() {
         return catalog.snapshot();
