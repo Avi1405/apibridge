@@ -38,6 +38,41 @@
         }
       }
     },
+    "/orders/{orderId}/status": {
+      "get": {
+        "operationId": "getOrderStatus",
+        "summary": "Get the status of a synthetic order",
+        "parameters": [
+          {
+            "name": "orderId", "in": "path", "required": true,
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$", "minLength": 1, "maxLength": 32}
+          },
+          {
+            "name": "tag", "in": "query",
+            "schema": {"type": "string", "minLength": 1, "maxLength": 64}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synthetic order status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["id", "status"],
+                  "properties": {
+                    "id": {"type": "string"},
+                    "status": {"type": "string"},
+                    "tag": {"type": "string"}
+                  }
+                }
+              }
+            }
+          },
+          "404": {"description": "Order not found"}
+        }
+      }
+    },
     "/orders": {
       "post": {
         "operationId": "createOrder",

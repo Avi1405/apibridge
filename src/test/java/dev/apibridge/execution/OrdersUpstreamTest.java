@@ -5,6 +5,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -13,6 +14,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.apibridge.catalog.OrderRoute;
+import dev.apibridge.mcp.McpRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 class OrdersUpstreamTest {
+    private static final UUID REQUEST_ID = UUID.fromString("ea835626-3c4b-4726-88b3-f876f9ae1883");
     private final ObjectMapper json = new ObjectMapper();
     private HttpServer stub;
     private OrdersUpstream upstream;
@@ -54,6 +58,7 @@ class OrdersUpstreamTest {
         stub.createContext("/orders", exchange -> {
             try (exchange) {
                 calls.incrementAndGet();
+                assertThat(exchange.getRequestHeaders().getFirst(McpRequest.HEADER)).isEqualTo(REQUEST_ID.toString());
                 assertThat(exchange.getRequestMethod()).isEqualTo("GET");
                 assertThat(exchange.getRequestURI().getRawPath()).isEqualTo("/orders/A-100");
                 assertThat(exchange.getRequestURI().getRawQuery()).isEqualTo("tag=QA%20%2B%20caf%C3%A9%20%26%20test%3D1");
@@ -61,7 +66,7 @@ class OrdersUpstreamTest {
                 respond(exchange, 200, "application/json", "{\"id\":\"A-100\"}", false);
             }
         });
-        assertThat(upstream.fetch("A-100", "QA + café & test=1").path("id").asText()).isEqualTo("A-100");
+        assertThat(upstream.fetch(OrderRoute.Kind.DETAILS, "A-100", "QA + café & test=1", REQUEST_ID).path("id").asText()).isEqualTo("A-100");
         assertThat(calls).hasValue(1);
     }
 
@@ -151,7 +156,7 @@ class OrdersUpstreamTest {
     }
 
     private void assertFailure(String id, InvocationOutcome outcome) {
-        assertThatThrownBy(() -> upstream.fetch(id, null)).isInstanceOfSatisfying(OrdersUpstream.Failure.class, failure ->
+        assertThatThrownBy(() -> upstream.fetch(OrderRoute.Kind.DETAILS, id, null, REQUEST_ID)).isInstanceOfSatisfying(OrdersUpstream.Failure.class, failure ->
                 assertThat(failure.outcome()).isEqualTo(outcome));
     }
 

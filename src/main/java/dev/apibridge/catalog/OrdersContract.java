@@ -69,14 +69,18 @@ class OrdersContract {
                 throw new Rejected("Expected a unique, stable operation ID for each operation.");
             }
             OrderRoute route = null;
-            if (method == PathItem.HttpMethod.GET && OrderRoute.PATH.equals(path) && "getOrder".equals(id)) {
+            OrderRoute.Kind kind = OrderRoute.Kind.find(id);
+            if (kind != null) {
+                if (method != PathItem.HttpMethod.GET || !kind.path().equals(path)) {
+                    throw new Rejected("Expected the configured Orders path and GET method for " + kind.operationId() + ".");
+                }
                 checkSchemaFields(tree.path("paths").path(path).path("get").path("parameters"));
-                route = mapReadOperation(item, operation);
+                route = mapReadOperation(kind, item, operation);
             }
             entries.put(id, new Entry(id, method.name(), path, route));
         }));
         if (entries.values().stream().noneMatch(entry -> entry.route() != null)) {
-            throw new Rejected("Expected the configured Orders read operation.");
+            throw new Rejected("Expected at least one configured Orders read operation.");
         }
         return entries;
     }
@@ -97,7 +101,7 @@ class OrdersContract {
         }
     }
 
-    private OrderRoute mapReadOperation(PathItem item, Operation operation) {
+    private OrderRoute mapReadOperation(OrderRoute.Kind kind, PathItem item, Operation operation) {
         if (item.getParameters() != null || operation.getRequestBody() != null
                 || operation.getCallbacks() != null || operation.getParameters() == null
                 || operation.getParameters().size() != 2 || operation.getResponses() == null
@@ -129,7 +133,7 @@ class OrdersContract {
                 || !tag.equals(new OrderRoute.ParameterSchema(1, 64, null))) {
             throw new Rejected("Orders parameter constraints disagree with execution policy.");
         }
-        return new OrderRoute(operation.getOperationId(), orderId, tag);
+        return new OrderRoute(kind, orderId, tag);
     }
 
     private OrderRoute.ParameterSchema stringSchema(Parameter parameter) {

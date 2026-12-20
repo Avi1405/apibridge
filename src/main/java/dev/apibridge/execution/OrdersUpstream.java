@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.apibridge.catalog.OrderRoute;
 import dev.apibridge.demo.OrdersFixture;
+import dev.apibridge.mcp.McpRequest;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -56,13 +58,14 @@ public class OrdersUpstream {
                 .build();
     }
 
-    ObjectNode fetch(String orderId, String tag) {
-        String path = OrderRoute.PATH.replace("{orderId}", UriUtils.encode(orderId, StandardCharsets.UTF_8));
+    ObjectNode fetch(OrderRoute.Kind kind, String orderId, String tag, UUID requestId) {
+        String path = kind.path().replace("{orderId}", UriUtils.encode(orderId, StandardCharsets.UTF_8));
         String query = tag == null ? "" : "?tag=" + UriUtils.encode(tag, StandardCharsets.UTF_8);
         HttpRequest request = HttpRequest.newBuilder(origin.resolve(path + query))
                 .timeout(Duration.ofSeconds(2))
                 .header("Accept", "application/json")
                 .header("Authorization", authorization)
+                .header(McpRequest.HEADER, requestId.toString())
                 .GET()
                 .build();
 

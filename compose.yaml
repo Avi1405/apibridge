@@ -1,0 +1,16 @@
+services:
+  apibridge:
+    build: .
+    environment:
+      SERVER_ADDRESS: "0.0.0.0"
+      SERVER_PORT: "${SERVER_PORT:-8080}"
+      APIBRIDGE_CONTAINER_MODE: "true"
+      APIBRIDGE_ADMIN_TOKEN: "${APIBRIDGE_ADMIN_TOKEN:?Set the admin bearer token}"
+      APIBRIDGE_TOOL_TOKEN: "${APIBRIDGE_TOOL_TOKEN:?Set the tool bearer token}"
+      APIBRIDGE_TOOL_CLIENTS: "${APIBRIDGE_TOOL_CLIENTS:-}"
+      APIBRIDGE_REQUESTS_PER_MINUTE: "${APIBRIDGE_REQUESTS_PER_MINUTE:-120}"
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8080}:${SERVER_PORT:-8080}"
+    read_only: true
+    tmpfs:
+      - /tmp

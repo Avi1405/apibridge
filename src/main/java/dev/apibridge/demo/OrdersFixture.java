@@ -65,15 +65,19 @@ public class OrdersFixture {
             }
 
             String path = exchange.getRequestURI().getRawPath();
-            String id = path.startsWith("/orders/") ? path.substring("/orders/".length()) : "";
+            String relative = path.startsWith("/orders/") ? path.substring("/orders/".length()) : "";
+            boolean statusOnly = relative.endsWith("/status");
+            String id = statusOnly ? relative.substring(0, relative.length() - "/status".length()) : relative;
             Order order = id.matches(OrderRoute.ORDER_ID_PATTERN) ? ORDERS.get(id) : null;
             if (order == null) {
                 exchange.sendResponseHeaders(404, -1);
                 return;
             }
 
-            var payload = json.createObjectNode().put("id", id)
-                    .put("status", order.status()).put("totalCents", order.totalCents());
+            var payload = json.createObjectNode().put("id", id).put("status", order.status());
+            if (!statusOnly) {
+                payload.put("totalCents", order.totalCents());
+            }
             String rawQuery = exchange.getRequestURI().getRawQuery();
             if (rawQuery != null) {
                 if (!rawQuery.startsWith("tag=") || rawQuery.contains("&")) {

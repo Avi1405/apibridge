@@ -1,5 +1,7 @@
 package dev.apibridge.mcp;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 
@@ -8,6 +10,7 @@ import dev.apibridge.catalog.OperationCatalog;
 import dev.apibridge.catalog.OrderRoute;
 import dev.apibridge.execution.InvocationOutcome;
 import dev.apibridge.execution.OrderExecution;
+import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures.SyncToolSpecification;
@@ -38,6 +41,8 @@ public class OrdersToolServer {
                 .messageEndpoint(PATH)
                 .maxRequestSize(16 * 1024)
                 .jsonMapper(mapper)
+                .contextExtractor(request -> McpTransportContext.create(Map.of(
+                        McpRequest.ATTRIBUTE, request.getAttribute(McpRequest.ATTRIBUTE))))
                 .build();
         server = McpServer.sync(transport)
                 .serverInfo("apibridge", "0.1.0")
@@ -57,6 +62,10 @@ public class OrdersToolServer {
         return catalog.setApproval(operationId, approved, this::expose);
     }
 
+    public OperationCatalog.Snapshot upload(InputStream input) throws IOException {
+        return catalog.upload(input, route -> server.removeTool(route.toolName()));
+    }
+
     private void expose(OrderRoute route, boolean enabled) {
         if (!enabled) {
             server.removeTool(route.toolName());
@@ -67,22 +76,23 @@ public class OrdersToolServer {
                 route.tag().jsonSchema()), List.of("orderId"), false, null, null);
         var tool = Tool.builder()
                 .name(route.toolName())
-                .description("Retrieve a synthetic order by ID. The optional tag is echoed by the Orders API.")
+                .description(route.kind().description() + " The optional tag is echoed by the Orders API.")
                 .inputSchema(schema)
                 .build();
         server.addTool(new SyncToolSpecification(tool,
-                (context, request) -> call(route, request.arguments())));
+                (context, request) -> call(route, request.arguments(), (McpRequest) context.get(McpRequest.ATTRIBUTE))));
     }
 
-    private CallToolResult call(OrderRoute route, Map<String, Object> arguments) {
-        var result = execution.invoke(route, arguments);
+    private CallToolResult call(OrderRoute route, Map<String, Object> arguments, McpRequest request) {
+        var result = execution.invoke(route, arguments, request);
+        var response = CallToolResult.builder().meta(Map.of(McpRequest.RESULT_KEY, request.requestId().toString()));
         if (result.outcome() == InvocationOutcome.SUCCESS) {
-            return CallToolResult.builder()
+            return response
                     .structuredContent(result.payload())
                     .addTextContent(result.payload().toString())
                     .build();
         }
-        return CallToolResult.builder()
+        return response
                 .isError(true)
                 .addTextContent(result.outcome().name() + ": " + result.outcome().message())
                 .build();
