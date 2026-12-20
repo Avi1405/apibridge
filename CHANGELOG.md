@@ -8,4 +8,4 @@
 - Run the demo with Maven or Docker Compose. Both use the synthetic Orders API and generated local credentials.
 - Verify credential separation, catalog replacement, invocation failures, request limits, and correlation through automated tests.
 
-The MVP runs as one local instance. Catalog approval, quota, audit, and metrics state live in memory. Release publication and a public portfolio link require the repository owner's license and visibility decision.
+The MVP runs as one local instance. Catalog approval, quota, audit, and metrics state live in memory. The MVP is featured in the portfolio through its public project tracker. The source repository is private. A public source release requires the repository owner's license and visibility decision.

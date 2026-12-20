@@ -1,6 +1,6 @@
 # APIBridge architecture
 
-Status: MVP implementation. Public release and portfolio publication are pending.
+Status: Verified private MVP. The [main CI run](https://github.com/Avi1405/apibridge/actions/runs/50573169609) passed all automated tests and the Docker Compose smoke test. The portfolio links to the [public project tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1).
 
 [Portfolio issue and MVP acceptance criteria](https://github.com/Avi1405/Avi1405.github.io/issues/1)
 
@@ -12,7 +12,7 @@ An operator imports the bundled Orders contract or uploads compatible OpenAPI 3.
 | --- | --- | --- |
 | 1 · Working slice | Dedicated Maven project, management OpenAPI, bundled Orders OpenAPI import, explicit approval and revocation, official MCP Java SDK over HTTP, fixed local Orders API, authenticated dashboard, bounded audit, GitHub Actions | A clean build runs an SDK client through discovery and invocation. Tests cover authorization, policy denial, argument encoding, and common upstream failures. |
 | 2 · Generalize contracts | Bounded OpenAPI 3.x uploads, offline reference policy, multiple locally configured read-only routes, supported parameter constraints and collision checks | Operators can onboard another trusted read-only contract. Invalid, oversized, ambiguous, and unsupported imports fail atomically. |
-| 3 · Operational readiness | Per-client rate limits, correlation across boundaries, metrics, Docker Compose, measured behavior and release notes | A concurrent test exercises configured limits. The demo runs from Compose. Operating assumptions and measurement conditions are documented. Confirm the license before publishing a release or adding the portfolio link. |
+| 3 · Operational readiness | Per-client rate limits, correlation across boundaries, metrics, Docker Compose, measured behavior and release notes | A concurrent test exercises configured limits. The demo runs from Compose. Operating assumptions and measurement conditions are documented. Confirm the license before publishing a release. |
 
 Phase 1 covers the suggested first PR and proves the core behavior across the dashboard, management API, MCP transport, and REST upstream. Individual identities, persistent approvals, deployment across replicas, and production networking belong to follow-up design.
 
