@@ -22,9 +22,10 @@ class OrdersContractTest {
     @Test
     void mapsOnlyTheConfiguredReadOperation() throws IOException {
         var entries = read(fixture());
-        assertThat(entries).containsOnlyKeys("getOrder", "createOrder");
+        assertThat(entries).containsOnlyKeys("getOrder", "getOrderStatus", "createOrder");
         assertThat(entries.get("getOrder").route().toolName()).isEqualTo("orders_getOrder");
         assertThat(entries.get("getOrder").route().orderId().jsonSchema()).containsEntry("maxLength", 32);
+        assertThat(entries.get("getOrderStatus").route().toolName()).isEqualTo("orders_getOrderStatus");
         assertThat(entries.get("createOrder").route()).isNull();
     }
 

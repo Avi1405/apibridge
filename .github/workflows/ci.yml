@@ -20,3 +20,12 @@ jobs:
           java-version: '21'
           cache: maven
       - run: mvn --batch-mode --no-transfer-progress verify
+
+      - name: Smoke-test the Compose demo
+        env:
+          APIBRIDGE_ADMIN_TOKEN: ci_admin_1111111111111111111111111111
+          APIBRIDGE_TOOL_TOKEN: ci_tool_22222222222222222222222222222
+        run: |
+          trap 'docker compose down --volumes' EXIT
+          docker compose up --build --detach
+          ./scripts/verify-demo.sh

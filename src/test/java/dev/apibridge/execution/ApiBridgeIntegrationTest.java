@@ -13,6 +13,9 @@ import java.util.Map;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.apibridge.catalog.OrderRoute;
+import dev.apibridge.mcp.McpRequest;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
@@ -31,6 +34,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -72,12 +76,12 @@ class ApiBridgeIntegrationTest {
 
             JsonNode catalog = body(admin("POST", "/api/v1/imports/demo", null));
             assertThat(catalog.path("imported").asBoolean()).isTrue();
-            assertThat(catalog.path("operations")).hasSize(2);
+            assertThat(catalog.path("operations")).hasSize(3);
             assertThat(mcp.listTools().tools()).isEmpty();
             var mutation = admin("PUT", OPERATIONS + "/createOrder/approval", "{\"approved\":true}");
             assertThat(mutation.statusCode()).isEqualTo(422);
             assertThat(body(mutation).path("code").asText()).isEqualTo("OPERATION_INELIGIBLE");
-            verify(upstream, never()).fetch(any(), any());
+            verify(upstream, never()).fetch(any(), any(), any(), any());
 
             assertThat(body(admin("PUT", APPROVAL, "{\"approved\":true}")).path("approved").asBoolean()).isTrue();
             assertThat(admin("PUT", APPROVAL, "{\"approved\":true}").statusCode()).isEqualTo(200);
@@ -97,7 +101,7 @@ class ApiBridgeIntegrationTest {
                 assertThat(rejected.isError()).isTrue();
                 assertThat(((TextContent) rejected.content().getFirst()).text()).startsWith("INVALID_ARGUMENTS:");
             }
-            verify(upstream, never()).fetch(any(), any());
+            verify(upstream, never()).fetch(any(), any(), any(), any());
 
             String tag = "QA + café & priority=1 #?";
             var result = mcp.callTool(call(TOOL_NAME, Map.of("orderId", "A-100", "tag", tag)));
@@ -123,7 +127,7 @@ class ApiBridgeIntegrationTest {
             assertThat(mcp.listTools().tools()).isEmpty();
             assertThatThrownBy(() -> mcp.callTool(call(TOOL_NAME, Map.of("orderId", "A-100"))))
                     .isInstanceOf(McpError.class);
-            verify(upstream, times(2)).fetch(any(), any());
+            verify(upstream, times(2)).fetch(any(), any(), any(), any());
         }
     }
 
@@ -142,7 +146,7 @@ class ApiBridgeIntegrationTest {
         assertThat(send("GET", OPERATIONS + ";alias", ADMIN, null, null).statusCode()).isEqualTo(403);
         var alternate = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/")).GET().build();
         assertThat(http.send(alternate, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
-        verify(upstream, never()).fetch(any(), any());
+        verify(upstream, never()).fetch(any(), any(), any(), any());
     }
 
     @Test
@@ -159,7 +163,7 @@ class ApiBridgeIntegrationTest {
         var parsed = new io.swagger.v3.parser.OpenAPIV3Parser().readContents(spec.body());
         assertThat(parsed.getMessages()).isEmpty();
         assertThat(parsed.getOpenAPI().getPaths()).containsOnlyKeys(
-                OPERATIONS, OPERATIONS + "/{operationId}/approval", "/api/v1/imports/demo", UPLOAD, "/api/v1/audit");
+                OPERATIONS, OPERATIONS + "/{operationId}/approval", "/api/v1/imports/demo", UPLOAD, "/api/v1/audit", "/api/v1/metrics");
         assertThat(parsed.getOpenAPI().getPaths().get(UPLOAD).getPost().getResponses())
                 .containsKeys("200", "400", "401", "403", "413", "415", "422", "500");
 
@@ -176,7 +180,7 @@ class ApiBridgeIntegrationTest {
 
         var oversized = send("POST", "/mcp", TOOL, " ".repeat(16385), null);
         assertThat(oversized.statusCode()).isEqualTo(413);
-        verify(upstream, never()).fetch(any(), any());
+        verify(upstream, never()).fetch(any(), any(), any(), any());
     }
 
     @Test
@@ -201,7 +205,7 @@ class ApiBridgeIntegrationTest {
             var result = admin("POST", UPLOAD, replacement);
             assertThat(result.statusCode()).isEqualTo(200);
             JsonNode catalog = body(result);
-            assertThat(catalog.path("operations")).hasSize(2);
+            assertThat(catalog.path("operations")).hasSize(3);
             assertThat(catalog.path("operations")).anySatisfy(operation -> {
                 assertThat(operation.path("operationId").asText()).isEqualTo("deleteOrder");
                 assertThat(operation.path("method").asText()).isEqualTo("DELETE");
@@ -274,6 +278,57 @@ class ApiBridgeIntegrationTest {
                     403, "LOCAL_ACCESS_REQUIRED", catalog);
             assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
             assertApprovedToolStillWorks(mcp);
+        }
+    }
+
+    @Test
+    void independentlyApprovesBothRoutesAndRevokesOnlyTheRemovedRoute() throws Exception {
+        approveDemo();
+        String statusApproval = OPERATIONS + "/getOrderStatus/approval";
+        try (var client = connect()) {
+            assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertThat(admin("PUT", statusApproval, "{\"approved\":true}").statusCode()).isEqualTo(200);
+            assertThat(client.listTools().tools()).extracting(Tool::name)
+                    .containsExactlyInAnyOrder(TOOL_NAME, "orders_getOrderStatus");
+            var status = client.callTool(call("orders_getOrderStatus", Map.of("orderId", "A-101", "tag", "+ &")));
+            JsonNode payload = json.valueToTree(status.structuredContent());
+            assertThat(payload).isEqualTo(json.readTree("""
+                    {"id":"A-101","status":"PROCESSING","tag":"+ &"}
+                    """));
+            assertThat(body(admin("GET", "/api/v1/audit", null)).path("events").get(0)
+                    .path("invocationId").asText()).isEqualTo(status.meta().get(McpRequest.RESULT_KEY));
+            var document = json.readTree(ordersSpec());
+            ((ObjectNode) document.path("paths")).remove(OrderRoute.Kind.STATUS.path());
+            assertThat(admin("POST", UPLOAD, document.toString()).statusCode()).isEqualTo(200);
+            assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertThatThrownBy(() -> client.callTool(call("orders_getOrderStatus", Map.of("orderId", "A-101"))))
+                    .isInstanceOf(McpError.class);
+            assertThat(admin("POST", UPLOAD, ordersSpec()).statusCode()).isEqualTo(200);
+            assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertApprovedToolStillWorks(client);
+        }
+    }
+
+    @Test
+    void sanitizedUpstreamFailuresAreReportedInMcpAuditAndMetrics() throws Exception {
+        approveDemo();
+        var failures = List.of(InvocationOutcome.UPSTREAM_TIMEOUT, InvocationOutcome.UPSTREAM_RATE_LIMITED,
+                InvocationOutcome.UPSTREAM_REJECTED, InvocationOutcome.INVALID_UPSTREAM_RESPONSE);
+        try (var client = connect()) {
+            for (var failure : failures) {
+                doThrow(new OrdersUpstream.Failure(failure)).when(upstream).fetch(any(), any(), any(), any());
+                var result = client.callTool(call(TOOL_NAME, Map.of("orderId", "A-100")));
+                assertThat(result.isError()).isTrue();
+                assertThat(((TextContent) result.content().getFirst()).text()).startsWith(failure.name() + ":");
+                JsonNode event = body(admin("GET", "/api/v1/audit", null)).path("events").get(0);
+                assertThat(event.path("outcome").asText()).isEqualTo(failure.name());
+                assertThat(event.path("invocationId").asText()).isEqualTo(result.meta().get(McpRequest.RESULT_KEY));
+            }
+        }
+        JsonNode metrics = body(admin("GET", "/api/v1/metrics", null));
+        assertThat(metrics.path("invocations").asInt()).isEqualTo(failures.size());
+        for (var failure : failures) {
+            assertThat(metrics.path("outcomes").path(failure.name()).asInt()).isEqualTo(1);
         }
     }
 

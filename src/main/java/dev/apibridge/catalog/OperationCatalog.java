@@ -2,9 +2,10 @@ package dev.apibridge.catalog;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.BiConsumer;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -17,7 +18,7 @@ import org.springframework.stereotype.Service;
 public class OperationCatalog {
     private final OrdersContract contract;
     private Map<String, OrdersContract.Entry> entries = Map.of();
-    private OrderRoute approved;
+    private final Map<String, OrderRoute> approved = new HashMap<>();
 
     OperationCatalog(OrdersContract contract) {
         this.contract = contract;
@@ -32,7 +33,7 @@ public class OperationCatalog {
         return snapshot();
     }
 
-    public Snapshot upload(InputStream input) throws IOException {
+    public Snapshot upload(InputStream input, Consumer<OrderRoute> hide) throws IOException {
         Map<String, OrdersContract.Entry> candidate;
         try {
             candidate = contract.read(input);
@@ -45,7 +46,14 @@ public class OperationCatalog {
             throw new ApiProblem(status, rejection.reason().name(), rejection.getMessage());
         }
         synchronized (this) {
-            // Every valid import contains the same executable fixture route.
+            for (var iterator = approved.entrySet().iterator(); iterator.hasNext();) {
+                var approval = iterator.next();
+                var replacement = candidate.get(approval.getKey());
+                if (replacement == null || !approval.getValue().equals(replacement.route())) {
+                    hide.accept(approval.getValue());
+                    iterator.remove();
+                }
+            }
             entries = candidate;
             return snapshot();
         }
@@ -62,17 +70,21 @@ public class OperationCatalog {
         }
         OrderRoute route = entry.route();
         if (route == null) {
-            throw new ApiProblem(HttpStatus.UNPROCESSABLE_ENTITY, "OPERATION_INELIGIBLE", "Only the configured read-only operation can be selected.");
+            throw new ApiProblem(HttpStatus.UNPROCESSABLE_ENTITY, "OPERATION_INELIGIBLE", "Only configured read-only operations can be selected.");
         }
         if (enabled != isApproved(route)) {
             expose.accept(route, enabled);
-            approved = enabled ? route : null;
+            if (enabled) {
+                approved.put(id, route);
+            } else {
+                approved.remove(id);
+            }
         }
         return view(entry);
     }
 
     public synchronized boolean isApproved(OrderRoute route) {
-        return Objects.equals(approved, route);
+        return route.equals(approved.get(route.kind().operationId()));
     }
 
     private OperationView view(OrdersContract.Entry entry) {

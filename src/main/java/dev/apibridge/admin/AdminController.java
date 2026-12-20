@@ -6,6 +6,7 @@ import java.util.List;
 import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.apibridge.catalog.OperationCatalog;
+import dev.apibridge.execution.BridgeMetrics;
 import dev.apibridge.execution.InvocationAudit;
 import dev.apibridge.mcp.OrdersToolServer;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,12 +27,14 @@ class AdminController {
     private final OrdersToolServer tools;
     private final InvocationAudit audit;
     private final ObjectMapper json;
+    private final BridgeMetrics metrics;
 
-    AdminController(OperationCatalog catalog, OrdersToolServer tools, InvocationAudit audit, ObjectMapper json) {
+    AdminController(OperationCatalog catalog, OrdersToolServer tools, InvocationAudit audit, ObjectMapper json, BridgeMetrics metrics) {
         this.catalog = catalog;
         this.tools = tools;
         this.audit = audit;
         this.json = json;
+        this.metrics = metrics;
     }
 
     @PostMapping("/imports/demo")
@@ -46,7 +49,7 @@ class AdminController {
             throw new ApiProblem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
                     "Send an uncompressed OpenAPI JSON document with Content-Type application/json.");
         }
-        return catalog.upload(request.getInputStream());
+        return tools.upload(request.getInputStream());
     }
 
     @GetMapping("/operations")
@@ -80,6 +83,11 @@ class AdminController {
     @GetMapping("/audit")
     AuditSnapshot listAudit() {
         return new AuditSnapshot(audit.latest());
+    }
+
+    @GetMapping("/metrics")
+    BridgeMetrics.Snapshot metrics() {
+        return metrics.snapshot();
     }
 
     private ApiProblem invalidApproval() {

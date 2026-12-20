@@ -2,7 +2,14 @@
 
 Connect a Streamable HTTP client to `http://127.0.0.1:8080/mcp` with `Authorization: Bearer <tool-token>`. Use the SDK handshake and HTTP Accept headers for protocol revision `2025-11-25`. The server is sessionless and uses HTTP POST with JSON responses. Run `tools/list` after an approval change.
 
-The bundled OpenAPI document is the source for the operation ID, path, and supported parameters. After the operator approves `getOrder`, discovery advertises `orders_getOrder` with this input schema.
+The bundled OpenAPI document is the source for the operation ID, path, and supported parameters. Discovery advertises each operation following its own explicit approval.
+
+| Operation | Tool | Fixture request |
+| --- | --- | --- |
+| `getOrder` | `orders_getOrder` | `GET /orders/{orderId}` |
+| `getOrderStatus` | `orders_getOrderStatus` | `GET /orders/{orderId}/status` |
+
+Both tools use the same input schema.
 
 ```json
 {
@@ -16,12 +23,13 @@ The bundled OpenAPI document is the source for the operation ID, path, and suppo
 }
 ```
 
-`tag` allows printable Unicode text and is passed as one encoded query value. A successful call returns the upstream JSON object as MCP `structuredContent`. The fixture returns order ID, status and total in cents, plus the supplied tag when present. A sample order is `A-100`.
+`tag` allows printable Unicode text and is passed as one encoded query value. A successful call returns the upstream JSON object as MCP `structuredContent`. Both tools return the order ID, status, and supplied tag when present. Order details also includes the total in cents. A sample order is `A-100`.
 
 | Condition | Client sees |
 | --- | --- |
 | Missing or incorrect MCP bearer | HTTP 401 with a bearer challenge |
 | Disallowed host or Origin | HTTP 403 |
+| Client request quota exceeded | HTTP 429 with `CLIENT_RATE_LIMITED` and a `Retry-After` delay in seconds |
 | Tool absent or revoked | MCP unknown-tool JSON-RPC error from the SDK. An invocation that reaches a handler after revocation receives `TOOL_UNAVAILABLE`. |
 | Invalid arguments | Tool error `INVALID_ARGUMENTS` |
 | Upstream deadline exceeded | Tool error `UPSTREAM_TIMEOUT` |
@@ -33,4 +41,4 @@ The bundled OpenAPI document is the source for the operation ID, path, and suppo
 | Successful response with invalid JSON, media type, or shape | Tool error `INVALID_UPSTREAM_RESPONSE` |
 | Unexpected execution failure | Tool error `INTERNAL_ERROR` |
 
-Tool errors set `isError: true` and contain a fixed text message with the error code. Calls that reach a tool handler produce an audit event, including validation errors. Authentication failures, discovery, and SDK-level unknown-tool requests do not reach the tool handler. APIBridge sends one GET per admitted call and does not retry upstream statuses.
+Tool errors set `isError: true` and contain a fixed text message with the error code. Calls that reach a tool handler produce an audit event, including validation errors. Authentication failures, quota rejections, discovery, and SDK-level unknown-tool requests do not reach the tool handler. The per-client quota counts all authenticated MCP POSTs. APIBridge sends one GET per admitted call and does not retry upstream statuses. Each accepted tool result carries the server-generated HTTP `X-Request-Id` in `_meta["dev.apibridge/requestId"]`. Use that value as the invocation ID in the operator audit.

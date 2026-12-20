@@ -23,6 +23,6 @@ public class InvocationAudit {
         return List.copyOf(events);
     }
 
-    public record Event(UUID invocationId, Instant occurredAt, String tool, InvocationOutcome outcome,
+    public record Event(UUID invocationId, Instant occurredAt, String clientId, String tool, InvocationOutcome outcome,
                         long durationMs) {}
 }

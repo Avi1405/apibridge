@@ -125,6 +125,7 @@ function render() {
         const row = events.insertRow();
         row.title = "Invocation " + event.invocationId;
         cell(row, new Date(event.occurredAt).toLocaleString());
+        cell(row, event.clientId, true);
         cell(row, event.tool, true);
         const outcome = cell(row, event.outcome, true);
         if (event.outcome === "SUCCESS") outcome.classList.add("success");

@@ -25,9 +25,10 @@ paths:
       description: |
         Submit the raw JSON document as application/json, up to 65,536 bytes and 64 nesting levels.
         This endpoint accepts uncompressed request bodies.
-        Include getOrder at GET /orders/{orderId} with the fixture's supported parameter schemas.
-        Only this operation can be approved. Server URLs and descriptions do not affect execution.
-        Successful replacements preserve approval for the unchanged fixture route.
+        Include one or both supported fixture routes with the sample parameter schemas.
+        The supported routes are getOrder at GET /orders/{orderId} and
+        getOrderStatus at GET /orders/{orderId}/status. Server URLs and descriptions are inert.
+        Successful replacements preserve approval for equivalent routes and revoke omitted routes.
         Rejected uploads leave the catalog and approvals unchanged.
       requestBody:
         required: true
@@ -127,6 +128,18 @@ paths:
                     items: {$ref: '#/components/schemas/AuditEvent'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
+  /api/v1/metrics:
+    get:
+      operationId: readMetrics
+      summary: Inspect cumulative process-local invocation and rate-limit counters.
+      responses:
+        '200':
+          description: Current process metrics
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Metrics'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
     AdminBearer:
@@ -172,13 +185,24 @@ components:
         toolName: {type: string, example: orders_getOrder}
     AuditEvent:
       type: object
-      required: [invocationId, occurredAt, tool, outcome, durationMs]
+      required: [invocationId, occurredAt, clientId, tool, outcome, durationMs]
       properties:
-        invocationId: {type: string, format: uuid}
+        invocationId: {type: string, format: uuid, description: Server-generated X-Request-Id}
+        clientId: {type: string, example: default}
         occurredAt: {type: string, format: date-time}
         tool: {type: string}
         outcome: {type: string, example: SUCCESS}
         durationMs: {type: integer, format: int64, minimum: 0}
+    Metrics:
+      type: object
+      required: [invocations, totalDurationMs, rateLimitedRequests, outcomes]
+      properties:
+        invocations: {type: integer, format: int64, minimum: 0}
+        totalDurationMs: {type: integer, format: int64, minimum: 0}
+        rateLimitedRequests: {type: integer, format: int64, minimum: 0}
+        outcomes:
+          type: object
+          additionalProperties: {type: integer, format: int64, minimum: 0}
     Problem:
       type: object
       required: [type, title, status, detail, code]

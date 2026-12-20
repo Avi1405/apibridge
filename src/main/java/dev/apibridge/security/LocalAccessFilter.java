@@ -2,13 +2,15 @@ package dev.apibridge.security;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.apibridge.admin.ApiProblem;
+import dev.apibridge.execution.BridgeMetrics;
+import dev.apibridge.mcp.McpRequest;
 import dev.apibridge.mcp.OrdersToolServer;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -28,22 +30,29 @@ class LocalAccessFilter extends OncePerRequestFilter {
             "/", "/index.html", "/dashboard.js", "/dashboard.css", "/openapi.yaml"
     );
     private final byte[] adminToken;
-    private final byte[] toolToken;
+    private final ToolClients toolClients;
+    private final boolean containerMode;
     private final ObjectMapper json;
+    private final BridgeMetrics metrics;
 
     LocalAccessFilter(@Value("${apibridge.admin-token}") String adminToken,
-                      @Value("${apibridge.tool-token}") String toolToken, ObjectMapper json) {
-        if (!validToken(adminToken) || !validToken(toolToken) || adminToken.equals(toolToken)) {
-            throw new IllegalArgumentException("Configure distinct admin and tool bearer tokens of 32–128 URL-safe characters");
-        }
+                      @Value("${apibridge.tool-token}") String toolToken,
+                      @Value("${apibridge.tool-clients}") String additionalClients,
+                      @Value("${apibridge.requests-per-minute}") int requestsPerMinute,
+                      @Value("${apibridge.container-mode}") boolean containerMode,
+                      ObjectMapper json, BridgeMetrics metrics) {
+        this.toolClients = new ToolClients(adminToken, toolToken, additionalClients, requestsPerMinute);
         this.adminToken = adminToken.getBytes(StandardCharsets.UTF_8);
-        this.toolToken = toolToken.getBytes(StandardCharsets.UTF_8);
+        this.containerMode = containerMode;
         this.json = json;
+        this.metrics = metrics;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        UUID requestId = UUID.randomUUID();
+        response.setHeader(McpRequest.HEADER, requestId.toString());
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Referrer-Policy", "no-referrer");
@@ -53,7 +62,7 @@ class LocalAccessFilter extends OncePerRequestFilter {
         String host = "127.0.0.1:" + request.getLocalPort();
         List<String> origins = Collections.list(request.getHeaders("Origin"));
         String path = request.getServletPath();
-        if (!"127.0.0.1".equals(request.getRemoteAddr())
+        if ((!containerMode && !"127.0.0.1".equals(request.getRemoteAddr()))
                 || !Collections.list(request.getHeaders("Host")).equals(List.of(host))
                 || (!origins.isEmpty() && !origins.equals(List.of("http://" + host)))
                 || !request.getRequestURI().equals(path)) {
@@ -67,23 +76,39 @@ class LocalAccessFilter extends OncePerRequestFilter {
             return;
         }
 
-        byte[] expected = OrdersToolServer.PATH.equals(path) ? toolToken : adminToken;
         List<String> authorizations = Collections.list(request.getHeaders("Authorization"));
-        if (authorizations.size() != 1 || !matchesBearer(authorizations.getFirst(), expected)) {
-            response.setHeader("WWW-Authenticate", "Bearer");
-            new ApiProblem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
-                    "A valid bearer token is required for this endpoint.").writeTo(response, json);
+        String token = authorizations.size() == 1 ? bearerToken(authorizations.getFirst()) : null;
+        if (OrdersToolServer.PATH.equals(path)) {
+            ToolClients.Client client = toolClients.authenticate(token);
+            if (client == null) {
+                unauthorized(response);
+                return;
+            }
+            if ("POST".equals(request.getMethod())) {
+                long retryAfter = client.retryAfterSeconds();
+                if (retryAfter > 0) {
+                    metrics.recordRateLimitedRequest();
+                    response.setHeader("Retry-After", Long.toString(retryAfter));
+                    new ApiProblem(HttpStatus.TOO_MANY_REQUESTS, "CLIENT_RATE_LIMITED",
+                            "The MCP client request quota has been reached.").writeTo(response, json);
+                    return;
+                }
+            }
+            request.setAttribute(McpRequest.ATTRIBUTE, new McpRequest(requestId, client.id()));
+        } else if (!ToolClients.matches(token, adminToken)) {
+            unauthorized(response);
             return;
         }
         chain.doFilter(request, response);
     }
 
-    private static boolean matchesBearer(String value, byte[] expected) {
-        return value.regionMatches(true, 0, "Bearer ", 0, 7)
-                && MessageDigest.isEqual(expected, value.substring(7).getBytes(StandardCharsets.UTF_8));
+    private void unauthorized(HttpServletResponse response) throws IOException {
+        response.setHeader("WWW-Authenticate", "Bearer");
+        new ApiProblem(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                "A valid bearer token is required for this endpoint.").writeTo(response, json);
     }
 
-    private static boolean validToken(String token) {
-        return token.matches("[A-Za-z0-9_-]{32,128}");
+    private static String bearerToken(String value) {
+        return value.regionMatches(true, 0, "Bearer ", 0, 7) ? value.substring(7) : null;
     }
 }
