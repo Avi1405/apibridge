@@ -1,6 +1,6 @@
 # APIBridge architecture
 
-Status: Verified private MVP. The [main CI run](https://github.com/Avi1405/apibridge/actions/runs/50573169609) passed all automated tests and the Docker Compose smoke test. The portfolio links to the [public project tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1).
+Status: v0.1.0 MVP, distributed under the MIT license. The [main CI run](https://github.com/Avi1405/apibridge/actions/runs/50573169609) passed all automated tests and the Docker Compose smoke test. The [project tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1) records the acceptance criteria.
 
 [Portfolio issue and MVP acceptance criteria](https://github.com/Avi1405/Avi1405.github.io/issues/1)
 
@@ -20,18 +20,85 @@ Phase 1 covers the suggested first PR and proves the core behavior across the da
 
 ```mermaid
 flowchart LR
-  Operator --> Dashboard[Static dashboard]
-  Client[MCP client] --> Auth[Bearer and rate limit]
-  Dashboard --> Admin[Management REST API]
-  Auth --> MCP[SDK Streamable HTTP]
-  Admin --> Catalog[Import and approval catalog]
-  MCP --> Catalog
-  MCP --> Orders[Separate loopback Orders HTTP listener]
-  MCP --> Audit[Invocation audit and metrics]
-  Admin --> Audit
+    Operator["Operator"] --> Browser["Static dashboard"]
+    Browser --> Access
+    Client["MCP client"] --> Access
+
+    subgraph JVM["One Java 21 process"]
+        subgraph App["Application HTTP listener"]
+            Access["LocalAccessFilter"]
+            Admin["AdminController"]
+            SDK["OrdersToolServer / MCP SDK"]
+        end
+        Parser["OrdersContract"]
+        Catalog["OperationCatalog"]
+        Execution["OrderExecution"]
+        Upstream["OrdersUpstream"]
+        Observability["InvocationAudit and BridgeMetrics"]
+        Fixture["OrdersFixture / loopback HTTP listener"]
+
+        Access --> Admin
+        Access --> SDK
+        Access --> Observability
+        Admin --> Catalog
+        Admin --> SDK
+        Admin --> Observability
+        Catalog --> Parser
+        SDK --> Catalog
+        SDK --> Execution
+        Execution --> Catalog
+        Execution --> Upstream
+        Execution --> Observability
+        Upstream --> Fixture
+    end
 ```
 
 The Spring Boot application is one process with a management controller and an MCP SDK servlet. Upload validation builds a candidate catalog before acquiring the catalog lock. A valid candidate replaces the current catalog in one synchronized step. An equivalent executable route retains its approval and registered tool. An omitted route loses both, so a later import requires a fresh approval. Tool invocations check approval immediately before starting the upstream call. Revocation prevents new calls. A call admitted before revocation may finish. The fixture listens on a different ephemeral loopback port and runs in the same JVM for a one-command demo.
+
+
+## Discovery and invocation sequence
+
+The operator imports the contract and approves the operation through the management API. The MCP caller then discovers the tools and invokes one with its own bearer token. Rejection paths terminate before the upstream call.
+
+```mermaid
+sequenceDiagram
+    actor Operator
+    actor Client as MCP client
+    participant Admin as Management API
+    participant Catalog as Catalog and tool registry
+    participant Filter as Auth and quota filter
+    participant Exec as MCP handler and execution policy
+    participant Orders as Local Orders API
+    participant Audit as Audit and metrics
+
+    Operator->>Admin: Import OpenAPI and approve GET operation
+    Admin->>Catalog: Validate candidate and register approved tool
+    Catalog-->>Admin: Current catalog and approval state
+    Admin-->>Operator: HTTP 200
+    Client->>Filter: tools/list
+    Filter->>Catalog: Authorized discovery
+    Catalog-->>Client: Approved tool definitions
+    Client->>Filter: tools/call with arguments
+    alt Invalid token or quota exhausted
+        Filter-->>Client: HTTP 401 or 429
+    else Authenticated and within quota
+        Filter->>Exec: Client ID and generated request ID
+        Exec->>Catalog: Validate arguments and recheck approval
+        alt Operation unavailable or invalid arguments
+            Exec->>Audit: Record rejection
+            Exec-->>Client: Sanitized MCP tool error
+        else Approved and valid
+            Exec->>Orders: GET with encoded parameters and request ID
+            Orders-->>Exec: HTTP response
+            Exec->>Audit: Record outcome and duration
+            Exec-->>Client: Structured result or tool error
+        end
+    end
+```
+
+The request ID connects the MCP result metadata, HTTP response, outbound request, and operator audit. The quota filter counts authenticated MCP POST requests, including initialization and discovery.
+
+## Repository structure
 
 ```text
 apibridge/
@@ -76,3 +143,25 @@ apibridge/
 | Orders → MCP and audit | Only a successful JSON object can become structured content. Treat all values as untrusted data. Map upstream failures to fixed messages. Audit only the server-generated request ID, completion time, client ID, tool, outcome, and elapsed milliseconds. The request ID also appears in the HTTP response, MCP result metadata, and outbound fixture request. The SDK enforces protocol-level failures before a tool handler is entered. |
 
 Production deployment needs TLS, identity and credential rotation, shared state and quotas across replicas, and explicit egress enforcement. Any future configurable target must pass scheme/authority validation, DNS/IP checks at connection time against rebinding, and egress controls covering private, link-local, loopback, and metadata addresses. Redirects should stay disabled. The Compose profile permits bridge-network peers and depends on the loopback port publication and a trusted Docker host. Keep the container mode off in native runs. Both launch modes are scoped to a single trusted development machine.
+
+
+## Technical discussion
+
+Use the following points to explain the design and its tradeoffs in an engineering interview.
+
+| Topic | Implementation and tradeoff |
+| --- | --- |
+| API-first integration | The management API is checked in as OpenAPI and serves its own contract. Swagger Parser produces operation metadata, then the application applies fixture-specific execution rules. This keeps protocol mapping testable as the supported subset evolves. |
+| Approval consistency | `OperationCatalog` validates uploads before the synchronized replacement. Equivalent routes retain approval, and removed routes are deregistered. The handler rechecks approval before execution to protect against stale discovery results. |
+| SSRF and input validation | The approved metadata supplies a fixed application-owned method and path. The HTTP client builds requests against a configured numeric loopback origin, percent-encodes parameters, disables redirects, and bounds time and response bytes. OpenAPI references are rejected before parser resolution. |
+| Concurrency and quotas | Each authenticated client has an independent synchronized fixed 60-second window. This makes the limit deterministic in a single process, with possible bursts at window boundaries. A shared rate limiter or sliding window would be a natural extension for multiple replicas. |
+| Observability | A server-generated UUID follows the invocation across HTTP, MCP metadata, and audit storage. The audit is bounded at 100 events, and cumulative counters capture outcomes and request rejections. Persistent observability would require durable storage and an external metrics backend. |
+| Deployment | Maven and Compose start the same service and fixture. Compose uses host loopback publication and a separate container-network boundary. Persistent approvals, TLS, delegated identity, and shared quotas are future production concerns. |
+
+### Verification evidence
+
+- The integration suite exercises the SDK over real HTTP, with explicit tests for rejected uploads preserving approvals, MCP tool revocation, bounded responses, and sanitized upstream failures.
+- The concurrent quota test sends eight calls from a client with three remaining POSTs. Three calls succeed, five return HTTP 429, and another client retains its independent quota.
+- The initial Compose run exposed a startup connection reset. A bounded readiness retry and container log capture resolved the race, and the Compose smoke test passed on the merged main branch.
+
+[Integration tests](../src/test/java/dev/apibridge/execution/) · [Benchmark methodology](benchmark.md) · [GitHub Actions](https://github.com/Avi1405/apibridge/actions/workflows/ci.yml)
