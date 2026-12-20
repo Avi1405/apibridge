@@ -30,6 +30,12 @@ p { color: var(--muted); font-size: .9rem; line-height: 1.5; }
 .panel { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: white; overflow: hidden; }
 .panel-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; padding: 20px; border-bottom: 1px solid var(--line); }
 .operations { min-height: 237px; }
+.upload-form { padding: 15px 20px; border-bottom: 1px solid var(--line); }
+.upload-controls { display: flex; align-items: center; gap: 8px; }
+.upload-controls input { flex: 1; }
+.upload-controls button { flex: none; }
+.upload-form p { margin-top: 6px; font-size: .8rem; }
+.upload-form .feedback:empty { display: none; }
 .utilities { display: grid; gap: 18px; }
 .audit { grid-column: 1 / -1; }
 .compact { padding: 20px; }
@@ -69,4 +75,5 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 @media (max-width: 540px) {
     .page { padding-top: 26px; }
     .utilities { grid-template-columns: minmax(0, 1fr); }
+    .upload-controls { align-items: stretch; flex-direction: column; }
 }

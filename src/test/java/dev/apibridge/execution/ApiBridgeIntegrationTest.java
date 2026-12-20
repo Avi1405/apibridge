@@ -1,10 +1,14 @@
 package dev.apibridge.execution;
 
+import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,12 +39,15 @@ import static org.mockito.Mockito.verify;
         "apibridge.admin-token=" + ApiBridgeIntegrationTest.ADMIN,
         "apibridge.tool-token=" + ApiBridgeIntegrationTest.TOOL
 })
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ApiBridgeIntegrationTest {
     static final String ADMIN = "test_admin_1111111111111111111111111111";
     static final String TOOL = "test_tool_22222222222222222222222222222";
     private static final String TOOL_NAME = "orders_getOrder";
     private static final String OPERATIONS = "/api/v1/operations";
     private static final String APPROVAL = OPERATIONS + "/getOrder/approval";
+    private static final String UPLOAD = "/api/v1/imports/openapi";
+    private static final int UPLOAD_LIMIT = 64 * 1024;
 
     @LocalServerPort
     int port;
@@ -79,7 +88,7 @@ class ApiBridgeIntegrationTest {
             assertThat(schema.properties()).containsOnlyKeys("orderId", "tag");
             assertThat(schema.additionalProperties()).isFalse();
 
-            for (Map<String, Object> invalid : java.util.List.<Map<String, Object>>of(Map.of(), Map.of("orderId", 42),
+            for (Map<String, Object> invalid : List.<Map<String, Object>>of(Map.of(), Map.of("orderId", 42),
                     Map.of("orderId", "A/100"), Map.of("orderId", ".."),
                     Map.of("orderId", "http://example.invalid"), Map.of("orderId", "A-100", "tag", "bad\n"),
                     Map.of("orderId", "A-100", "host", "example.invalid"),
@@ -150,7 +159,9 @@ class ApiBridgeIntegrationTest {
         var parsed = new io.swagger.v3.parser.OpenAPIV3Parser().readContents(spec.body());
         assertThat(parsed.getMessages()).isEmpty();
         assertThat(parsed.getOpenAPI().getPaths()).containsOnlyKeys(
-                OPERATIONS, OPERATIONS + "/{operationId}/approval", "/api/v1/imports/demo", "/api/v1/audit");
+                OPERATIONS, OPERATIONS + "/{operationId}/approval", "/api/v1/imports/demo", UPLOAD, "/api/v1/audit");
+        assertThat(parsed.getOpenAPI().getPaths().get(UPLOAD).getPost().getResponses())
+                .containsKeys("200", "400", "401", "403", "413", "415", "422", "500");
 
         for (String invalid : new String[]{"", "{", "{}", "{\"approved\":\"true\"}",
                 "{\"approved\":true,\"approved\":false}", "{\"approved\":true} {}"}) {
@@ -167,6 +178,149 @@ class ApiBridgeIntegrationTest {
         assertThat(oversized.statusCode()).isEqualTo(413);
         verify(upstream, never()).fetch(any(), any());
     }
+
+    @Test
+    void acceptsAnUploadAtTheByteLimitAndKeepsApprovalForTheEquivalentFixtureRoute() throws Exception {
+        String fixture = ordersSpec();
+        String exactLimit = fixture + " ".repeat(UPLOAD_LIMIT - fixture.getBytes(StandardCharsets.UTF_8).length);
+        var uploaded = admin("POST", UPLOAD, exactLimit);
+        assertThat(uploaded.statusCode()).isEqualTo(200);
+        assertThat(body(uploaded).path("imported").asBoolean()).isTrue();
+
+        try (var mcp = connect()) {
+            assertThat(mcp.listTools().tools()).isEmpty();
+            assertThat(admin("PUT", APPROVAL, "{\"approved\":true}").statusCode()).isEqualTo(200);
+            var exposed = mcp.listTools().tools();
+            assertThat(exposed).extracting(Tool::name).containsExactly(TOOL_NAME);
+
+            String replacement = fixture.replace("createOrder", "deleteOrder").replace("\"post\"", "\"delete\"")
+                    .replace("\"paths\":", """
+                            "servers": [{"url": "https://example.invalid"}],
+                            "paths":
+                            """);
+            var result = admin("POST", UPLOAD, replacement);
+            assertThat(result.statusCode()).isEqualTo(200);
+            JsonNode catalog = body(result);
+            assertThat(catalog.path("operations")).hasSize(2);
+            assertThat(catalog.path("operations")).anySatisfy(operation -> {
+                assertThat(operation.path("operationId").asText()).isEqualTo("deleteOrder");
+                assertThat(operation.path("method").asText()).isEqualTo("DELETE");
+                assertThat(operation.path("eligible").asBoolean()).isFalse();
+                assertThat(operation.path("approved").asBoolean()).isFalse();
+            });
+            assertThat(catalog.path("operations")).anySatisfy(operation -> {
+                assertThat(operation.path("operationId").asText()).isEqualTo("getOrder");
+                assertThat(operation.path("approved").asBoolean()).isTrue();
+            });
+            assertThat(body(admin("POST", "/api/v1/imports/demo", null))).isEqualTo(catalog);
+            assertThat(mcp.listTools().tools()).isEqualTo(exposed);
+            assertApprovedToolStillWorks(mcp);
+        }
+    }
+
+    @Test
+    void malformedAndIncompatibleUploadsLeaveCatalogAndMcpApprovalIntact() throws Exception {
+        JsonNode catalog = approveDemo();
+        String fixture = ordersSpec();
+        var invalidUploads = List.of(
+                new RejectedUpload("", 400, "INVALID_JSON"),
+                new RejectedUpload("{", 400, "INVALID_JSON"),
+                new RejectedUpload(fixture + "{}", 400, "INVALID_JSON"),
+                new RejectedUpload(fixture.replace("\"openapi\":", "\"openapi\":\"3.0.3\",\"openapi\":"), 400, "INVALID_JSON"),
+                new RejectedUpload("[".repeat(65) + "0" + "]".repeat(65), 400, "INVALID_JSON"),
+                new RejectedUpload(fixture.replace("3.0.3", "3.1.0"), 422, "INVALID_OPENAPI"),
+                new RejectedUpload(fixture.replace("createOrder", "getOrder"), 422, "INVALID_OPENAPI"),
+                new RejectedUpload(fixture.replace("/orders/{orderId}", "/different/{orderId}"), 422, "INVALID_OPENAPI"),
+                new RejectedUpload(fixture.replace("\"maxLength\": 64", "\"maxLength\": 512"), 422, "INVALID_OPENAPI"),
+                new RejectedUpload(fixture.replace("\"description\": \"Synthetic order\"",
+                        "\"$ref\": \"https://example.invalid/schema.json\""), 422, "INVALID_OPENAPI"),
+                new RejectedUpload(fixture.replace("\"description\": \"Synthetic order\"",
+                        "\"$dynamicRef\": \"#/components/schemas/Order\""), 422, "INVALID_OPENAPI"));
+
+        try (var mcp = connect()) {
+            var approvedTools = mcp.listTools().tools();
+            assertThat(approvedTools).extracting(Tool::name).containsExactly(TOOL_NAME);
+            for (RejectedUpload invalid : invalidUploads) {
+                var result = admin("POST", UPLOAD, invalid.body());
+                assertRejectedUpload(result, invalid.status(), invalid.code(), catalog);
+                assertThat(mcp.listTools().tools()).isEqualTo(approvedTools);
+            }
+            assertApprovedToolStillWorks(mcp);
+        }
+    }
+
+    @Test
+    void oversizedAndUnauthorizedUploadsLeaveCatalogAndMcpApprovalIntact() throws Exception {
+        JsonNode catalog = approveDemo();
+        String fixture = ordersSpec();
+        byte[] oversized = new byte[UPLOAD_LIMIT + 1];
+        Arrays.fill(oversized, (byte) ' ');
+
+        try (var mcp = connect()) {
+            assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertRejectedUpload(upload(ADMIN, "application/json", null, HttpRequest.BodyPublishers.ofByteArray(oversized)),
+                    413, "CONTRACT_TOO_LARGE", catalog);
+            var unknownLength = HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(oversized));
+            assertThat(unknownLength.contentLength()).isEqualTo(-1);
+            assertRejectedUpload(upload(ADMIN, "application/json", null, unknownLength),
+                    413, "CONTRACT_TOO_LARGE", catalog);
+            assertRejectedUpload(upload(ADMIN, "text/plain", null, HttpRequest.BodyPublishers.ofString(fixture)),
+                    415, "UNSUPPORTED_MEDIA_TYPE", catalog);
+            assertRejectedUpload(upload(ADMIN, "application/json", "gzip", HttpRequest.BodyPublishers.ofString(fixture)),
+                    415, "UNSUPPORTED_MEDIA_TYPE", catalog);
+            assertRejectedUpload(send("POST", UPLOAD, null, fixture, null), 401, "UNAUTHORIZED", catalog);
+            assertRejectedUpload(send("POST", UPLOAD, TOOL, fixture, null), 401, "UNAUTHORIZED", catalog);
+            assertRejectedUpload(send("POST", UPLOAD, ADMIN, fixture, "https://example.invalid"),
+                    403, "LOCAL_ACCESS_REQUIRED", catalog);
+            assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertApprovedToolStillWorks(mcp);
+        }
+    }
+
+    private String ordersSpec() throws Exception {
+        try (var input = new ClassPathResource("demo/orders.openapi.json").getInputStream()) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private JsonNode approveDemo() throws Exception {
+        assertThat(admin("POST", "/api/v1/imports/demo", null).statusCode()).isEqualTo(200);
+        var approval = admin("PUT", APPROVAL, "{\"approved\":true}");
+        assertThat(approval.statusCode()).isEqualTo(200);
+        assertThat(body(approval).path("approved").asBoolean()).isTrue();
+        return body(admin("GET", OPERATIONS, null));
+    }
+
+    private void assertRejectedUpload(HttpResponse<String> response, int status, String code, JsonNode previousCatalog)
+            throws Exception {
+        assertThat(response.statusCode()).as("%s: %s", code, response.body()).isEqualTo(status);
+        assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(value ->
+                assertThat(value).startsWith("application/problem+json"));
+        assertThat(body(response).path("code").asText()).isEqualTo(code);
+        assertThat(response.body()).doesNotContain("example.invalid", ADMIN, TOOL);
+        assertThat(body(admin("GET", OPERATIONS, null))).isEqualTo(previousCatalog);
+    }
+
+    private void assertApprovedToolStillWorks(McpSyncClient mcp) {
+        var result = mcp.callTool(call(TOOL_NAME, Map.of("orderId", "A-100", "tag", "QA + café")));
+        assertThat(result.isError()).isFalse();
+        JsonNode order = json.valueToTree(result.structuredContent());
+        assertThat(order.path("id").asText()).isEqualTo("A-100");
+        assertThat(order.path("tag").asText()).isEqualTo("QA + café");
+    }
+
+    private HttpResponse<String> upload(String token, String contentType, String encoding, HttpRequest.BodyPublisher payload)
+            throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(origin() + UPLOAD))
+                .timeout(Duration.ofSeconds(6))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", contentType)
+                .POST(payload);
+        if (encoding != null) request.header("Content-Encoding", encoding);
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private record RejectedUpload(String body, int status, String code) {}
 
     private McpSyncClient connect() {
         var transport = HttpClientStreamableHttpTransport.builder(origin())

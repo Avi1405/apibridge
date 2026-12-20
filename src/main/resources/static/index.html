@@ -29,10 +29,20 @@
                 <div class="panel-header">
                     <div>
                         <h2 id="operations-heading">Operations</h2>
-                        <p>Bundled Orders OpenAPI contract</p>
+                        <p>Orders OpenAPI catalog</p>
                     </div>
                     <button class="primary" id="import-demo" type="button" disabled>Import Orders</button>
                 </div>
+                <form class="upload-form" id="upload-form">
+                    <label for="openapi-file">OpenAPI 3.0 JSON file</label>
+                    <div class="upload-controls">
+                        <input id="openapi-file" type="file" accept=".json,application/json"
+                               aria-describedby="upload-size" required disabled>
+                        <button id="upload-openapi" type="submit" disabled>Upload contract</button>
+                    </div>
+                    <p id="upload-size">Maximum 64 KiB. A successful upload replaces the current catalog.</p>
+                    <p class="feedback" id="upload-feedback" role="status"></p>
+                </form>
                 <div class="empty" id="operations-empty">Connect as an operator to view operations.</div>
                 <div class="table-scroll" id="operations-content" hidden>
                     <table>
