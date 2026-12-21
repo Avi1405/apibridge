@@ -36,6 +36,10 @@ p { color: var(--muted); font-size: .9rem; line-height: 1.5; }
 .upload-controls button { flex: none; }
 .upload-form p { margin-top: 6px; font-size: .8rem; }
 .upload-form .feedback:empty { display: none; }
+.import-preview { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 7px; background: #f8faf8; overflow-wrap: anywhere; }
+.import-preview p:first-child { margin-top: 0; }
+.import-preview button { margin-top: 10px; }
+.import-preview .warning { color: #a12c2c; }
 .utilities { display: grid; gap: 18px; }
 .audit { grid-column: 1 / -1; }
 .compact { padding: 20px; }

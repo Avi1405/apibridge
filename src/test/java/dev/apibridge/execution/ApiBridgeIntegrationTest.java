@@ -51,6 +51,7 @@ class ApiBridgeIntegrationTest {
     private static final String OPERATIONS = "/api/v1/operations";
     private static final String APPROVAL = OPERATIONS + "/getOrder/approval";
     private static final String UPLOAD = "/api/v1/imports/openapi";
+    private static final String PREVIEW = UPLOAD + "/preview";
     private static final int UPLOAD_LIMIT = 64 * 1024;
 
     @LocalServerPort
@@ -163,8 +164,11 @@ class ApiBridgeIntegrationTest {
         var parsed = new io.swagger.v3.parser.OpenAPIV3Parser().readContents(spec.body());
         assertThat(parsed.getMessages()).isEmpty();
         assertThat(parsed.getOpenAPI().getPaths()).containsOnlyKeys(
-                OPERATIONS, OPERATIONS + "/{operationId}/approval", "/api/v1/imports/demo", UPLOAD, "/api/v1/audit", "/api/v1/metrics");
+                OPERATIONS, OPERATIONS + "/{operationId}/approval", "/api/v1/imports/demo", UPLOAD, PREVIEW,
+                "/api/v1/audit", "/api/v1/metrics");
         assertThat(parsed.getOpenAPI().getPaths().get(UPLOAD).getPost().getResponses())
+                .containsKeys("200", "400", "401", "403", "409", "413", "415", "422", "500");
+        assertThat(parsed.getOpenAPI().getPaths().get(PREVIEW).getPost().getResponses())
                 .containsKeys("200", "400", "401", "403", "413", "415", "422", "500");
 
         for (String invalid : new String[]{"", "{", "{}", "{\"approved\":\"true\"}",
@@ -310,6 +314,68 @@ class ApiBridgeIntegrationTest {
     }
 
     @Test
+    void previewsApprovalImpactWithoutChangingTheCatalogOrMcpTools() throws Exception {
+        approveDemo();
+        assertThat(admin("PUT", OPERATIONS + "/getOrderStatus/approval", "{\"approved\":true}").statusCode()).isEqualTo(200);
+        JsonNode existing = body(admin("GET", OPERATIONS, null));
+        var document = json.readTree(ordersSpec());
+        ((ObjectNode) document.path("paths")).remove(OrderRoute.Kind.STATUS.path());
+        String replacement = document.toString();
+
+        try (var client = connect()) {
+            var exposed = client.listTools().tools();
+            assertThat(exposed).extracting(Tool::name).containsExactlyInAnyOrder(TOOL_NAME, "orders_getOrderStatus");
+            var response = admin("POST", PREVIEW, replacement);
+            assertThat(response.statusCode()).isEqualTo(200);
+            JsonNode preview = body(response);
+            assertThat(preview.path("catalogRevision").asText()).isNotBlank();
+            assertThat(preview.path("revokedOperationIds")).isEqualTo(json.readTree("[\"getOrderStatus\"]"));
+            assertThat(preview.path("operations")).hasSize(2).anySatisfy(operation -> {
+                assertThat(operation.path("operationId").asText()).isEqualTo("getOrder");
+                assertThat(operation.path("approved").asBoolean()).isTrue();
+            });
+            assertThat(body(admin("GET", OPERATIONS, null))).isEqualTo(existing);
+            assertThat(client.listTools().tools()).isEqualTo(exposed);
+
+            assertRejectedUpload(admin("POST", PREVIEW, "{"), 400, "INVALID_JSON", existing);
+            assertRejectedUpload(admin("POST", PREVIEW, " ".repeat(UPLOAD_LIMIT + 1)), 413, "CONTRACT_TOO_LARGE", existing);
+            assertRejectedUpload(send("POST", PREVIEW, TOOL, replacement, null), 401, "UNAUTHORIZED", existing);
+            assertThat(client.listTools().tools()).isEqualTo(exposed);
+
+            var applied = applyPreview(replacement, preview.path("catalogRevision").asText());
+            assertThat(applied.statusCode()).isEqualTo(200);
+            assertThat(body(applied).path("operations")).isEqualTo(preview.path("operations"));
+            assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertApprovedToolStillWorks(client);
+        }
+    }
+
+    @Test
+    void rejectsAReviewedImportWhenAnApprovalChangesAfterPreview() throws Exception {
+        approveDemo();
+        var document = json.readTree(ordersSpec());
+        ((ObjectNode) document.path("paths")).remove(OrderRoute.Kind.STATUS.path());
+        String replacement = document.toString();
+        JsonNode preview = body(admin("POST", PREVIEW, replacement));
+        assertThat(preview.path("revokedOperationIds")).isEmpty();
+
+        assertThat(admin("PUT", OPERATIONS + "/getOrderStatus/approval", "{\"approved\":true}").statusCode()).isEqualTo(200);
+        JsonNode changed = body(admin("GET", OPERATIONS, null));
+        try (var client = connect()) {
+            assertRejectedUpload(applyPreview(replacement, preview.path("catalogRevision").asText()),
+                    409, "CATALOG_CHANGED", changed);
+            assertThat(client.listTools().tools()).extracting(Tool::name)
+                    .containsExactlyInAnyOrder(TOOL_NAME, "orders_getOrderStatus");
+
+            JsonNode refreshed = body(admin("POST", PREVIEW, replacement));
+            assertThat(refreshed.path("catalogRevision").asText()).isNotEqualTo(preview.path("catalogRevision").asText());
+            assertThat(refreshed.path("revokedOperationIds")).isEqualTo(json.readTree("[\"getOrderStatus\"]"));
+            assertThat(applyPreview(replacement, refreshed.path("catalogRevision").asText()).statusCode()).isEqualTo(200);
+            assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+        }
+    }
+
+    @Test
     void sanitizedUpstreamFailuresAreReportedInMcpAuditAndMetrics() throws Exception {
         approveDemo();
         var failures = List.of(InvocationOutcome.UPSTREAM_TIMEOUT, InvocationOutcome.UPSTREAM_RATE_LIMITED,
@@ -372,6 +438,16 @@ class ApiBridgeIntegrationTest {
                 .header("Content-Type", contentType)
                 .POST(payload);
         if (encoding != null) request.header("Content-Encoding", encoding);
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> applyPreview(String document, String revision) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(origin() + UPLOAD))
+                .timeout(Duration.ofSeconds(6))
+                .header("Authorization", "Bearer " + ADMIN)
+                .header("Content-Type", "application/json")
+                .header("X-APIBridge-Catalog-Revision", revision)
+                .POST(HttpRequest.BodyPublishers.ofString(document));
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 

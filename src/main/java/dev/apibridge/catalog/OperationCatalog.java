@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.BiConsumer;
 
@@ -19,6 +20,7 @@ public class OperationCatalog {
     private final OrdersContract contract;
     private Map<String, OrdersContract.Entry> entries = Map.of();
     private final Map<String, OrderRoute> approved = new HashMap<>();
+    private UUID revision = UUID.randomUUID();
 
     OperationCatalog(OrdersContract contract) {
         this.contract = contract;
@@ -28,15 +30,39 @@ public class OperationCatalog {
         if (entries.isEmpty()) {
             try (InputStream input = new ClassPathResource("demo/orders.openapi.json").getInputStream()) {
                 entries = contract.read(input);
+                revision = UUID.randomUUID();
             }
         }
         return snapshot();
     }
 
-    public Snapshot upload(InputStream input, Consumer<OrderRoute> hide) throws IOException {
-        Map<String, OrdersContract.Entry> candidate;
+    public Preview preview(InputStream input) throws IOException {
+        var candidate = readCandidate(input);
+        synchronized (this) {
+            return new Preview(revision, candidate.values().stream().map(this::view).toList(),
+                    revokedApprovals(candidate));
+        }
+    }
+
+    public Snapshot upload(InputStream input, String expectedRevision, Consumer<OrderRoute> hide) throws IOException {
+        var candidate = readCandidate(input);
+        synchronized (this) {
+            if (expectedRevision != null && !revision.toString().equals(expectedRevision)) {
+                throw new ApiProblem(HttpStatus.CONFLICT, "CATALOG_CHANGED", "Preview the contract again before applying it.");
+            }
+            for (String id : revokedApprovals(candidate)) {
+                hide.accept(approved.get(id));
+                approved.remove(id);
+            }
+            entries = candidate;
+            revision = UUID.randomUUID();
+            return snapshot();
+        }
+    }
+
+    private Map<String, OrdersContract.Entry> readCandidate(InputStream input) throws IOException {
         try {
-            candidate = contract.read(input);
+            return contract.read(input);
         } catch (OrdersContract.Rejected rejection) {
             HttpStatus status = switch (rejection.reason()) {
                 case INVALID_JSON -> HttpStatus.BAD_REQUEST;
@@ -45,18 +71,13 @@ public class OperationCatalog {
             };
             throw new ApiProblem(status, rejection.reason().name(), rejection.getMessage());
         }
-        synchronized (this) {
-            for (var iterator = approved.entrySet().iterator(); iterator.hasNext();) {
-                var approval = iterator.next();
-                var replacement = candidate.get(approval.getKey());
-                if (replacement == null || !approval.getValue().equals(replacement.route())) {
-                    hide.accept(approval.getValue());
-                    iterator.remove();
-                }
-            }
-            entries = candidate;
-            return snapshot();
-        }
+    }
+
+    private List<String> revokedApprovals(Map<String, OrdersContract.Entry> candidate) {
+        return approved.entrySet().stream().filter(approval -> {
+            var replacement = candidate.get(approval.getKey());
+            return replacement == null || !approval.getValue().equals(replacement.route());
+        }).map(Map.Entry::getKey).sorted().toList();
     }
 
     public synchronized Snapshot snapshot() {
@@ -79,6 +100,7 @@ public class OperationCatalog {
             } else {
                 approved.remove(id);
             }
+            revision = UUID.randomUUID();
         }
         return view(entry);
     }
@@ -94,6 +116,8 @@ public class OperationCatalog {
     }
 
     public record Snapshot(boolean imported, List<OperationView> operations) {}
+
+    public record Preview(UUID catalogRevision, List<OperationView> operations, List<String> revokedOperationIds) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record OperationView(String operationId, String method, String path, boolean eligible,

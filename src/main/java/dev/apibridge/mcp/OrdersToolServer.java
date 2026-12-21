@@ -62,8 +62,8 @@ public class OrdersToolServer {
         return catalog.setApproval(operationId, approved, this::expose);
     }
 
-    public OperationCatalog.Snapshot upload(InputStream input) throws IOException {
-        return catalog.upload(input, route -> server.removeTool(route.toolName()));
+    public OperationCatalog.Snapshot upload(InputStream input, String expectedRevision) throws IOException {
+        return catalog.upload(input, expectedRevision, route -> server.removeTool(route.toolName()));
     }
 
     private void expose(OrderRoute route, boolean enabled) {

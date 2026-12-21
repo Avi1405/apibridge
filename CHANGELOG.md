@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- Preview a candidate OpenAPI import and its approval impact without modifying the active catalog or MCP registry. The developer console applies a reviewed import conditionally and rejects stale catalog revisions.
+
 ## v0.1.0 · First MVP release
 
 - Import the bundled Orders contract or a bounded OpenAPI 3.0 JSON upload. Reject invalid uploads without changing the existing catalog or approvals.
