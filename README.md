@@ -1,6 +1,6 @@
 # APIBridge
 
-[![CI](https://github.com/Avi1405/apibridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Avi1405/apibridge/actions/workflows/ci.yml) [v0.1.0 release](https://github.com/Avi1405/apibridge/releases/tag/v0.1.0) · [MIT license](LICENSE)
+[![CI](https://github.com/Avi1405/apibridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Avi1405/apibridge/actions/workflows/ci.yml) [v0.1.0 release](https://github.com/Avi1405/apibridge/releases/tag/v0.1.0) · [MIT license](LICENSE) · [![APIBridge MCP server on Glama](https://glama.ai/mcp/servers/Avi1405/apibridge/badges/score.svg)](https://glama.ai/mcp/servers/Avi1405/apibridge)
 
 **An OpenAPI-to-MCP bridge for explicitly approved REST operations.** APIBridge turns compatible OpenAPI contracts into discoverable MCP tools and enforces approval and execution policy at runtime.
 
