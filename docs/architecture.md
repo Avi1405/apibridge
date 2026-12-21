@@ -16,6 +16,8 @@ An operator imports the bundled Orders contract or uploads compatible OpenAPI 3.
 
 Phase 1 covers the suggested first PR and proves the core behavior across the dashboard, management API, MCP transport, and REST upstream. Individual identities, persistent approvals, deployment across replicas, and production networking belong to follow-up design.
 
+The [v0.2.0 development roadmap](roadmap.md) breaks the next phase into small, independently reviewable feature PRs.
+
 ## Runtime and repository
 
 ```mermaid
@@ -53,7 +55,7 @@ flowchart LR
     end
 ```
 
-The Spring Boot application is one process with a management controller and an MCP SDK servlet. Upload validation builds a candidate catalog before acquiring the catalog lock. A valid candidate replaces the current catalog in one synchronized step. An equivalent executable route retains its approval and registered tool. An omitted route loses both, so a later import requires a fresh approval. Tool invocations check approval immediately before starting the upstream call. Revocation prevents new calls. A call admitted before revocation may finish. The fixture listens on a different ephemeral loopback port and runs in the same JVM for a one-command demo.
+The Spring Boot application is one process with a management controller and an MCP SDK servlet. Upload validation builds a candidate catalog before acquiring the catalog lock. Preview uses the same parser and computes projected approvals and revocations against the catalog under that lock. The operator can submit the candidate with its preview revision. Catalog imports and effective approval changes advance the opaque revision. The replacement checks the revision within the same synchronized step as the state change, so a stale preview cannot revoke newly granted approvals. An equivalent executable route retains its approval and registered tool. An omitted route loses both, so a later import requires a fresh approval. Tool invocations check approval immediately before starting the upstream call. Revocation prevents new calls. A call admitted before revocation may finish. The fixture listens on a different ephemeral loopback port and runs in the same JVM for a one-command demo.
 
 
 ## Discovery and invocation sequence

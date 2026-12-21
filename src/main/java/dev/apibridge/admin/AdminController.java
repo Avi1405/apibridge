@@ -44,12 +44,22 @@ class AdminController {
 
     @PostMapping("/imports/openapi")
     OperationCatalog.Snapshot uploadOpenApi(HttpServletRequest request) throws IOException {
+        validateOpenApiRequest(request);
+        return tools.upload(request.getInputStream(), request.getHeader("X-APIBridge-Catalog-Revision"));
+    }
+
+    @PostMapping("/imports/openapi/preview")
+    OperationCatalog.Preview previewOpenApi(HttpServletRequest request) throws IOException {
+        validateOpenApiRequest(request);
+        return catalog.preview(request.getInputStream());
+    }
+
+    private void validateOpenApiRequest(HttpServletRequest request) {
         String encoding = request.getHeader("Content-Encoding");
         if (!isJson(request.getContentType()) || (encoding != null && !"identity".equalsIgnoreCase(encoding))) {
             throw new ApiProblem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
                     "Send an uncompressed OpenAPI JSON document with Content-Type application/json.");
         }
-        return tools.upload(request.getInputStream());
     }
 
     @GetMapping("/operations")

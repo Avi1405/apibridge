@@ -30,43 +30,52 @@ paths:
         getOrderStatus at GET /orders/{orderId}/status. Server URLs and descriptions are inert.
         Successful replacements preserve approval for equivalent routes and revoke omitted routes.
         Rejected uploads leave the catalog and approvals unchanged.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [openapi, info, paths]
-              properties:
-                openapi:
-                  type: string
-                  pattern: '^3\.0\.[0-9]+$'
-                info: {type: object}
-                paths: {type: object}
+        Call the preview endpoint first to review approval changes, then send the same document
+        with its catalog revision to apply only if the catalog and approvals are unchanged.
+      parameters:
+        - name: X-APIBridge-Catalog-Revision
+          in: header
+          required: false
+          description: Opaque catalog revision returned by the import preview. An outdated revision rejects the replacement.
+          schema: {type: string, format: uuid}
+      requestBody: {$ref: '#/components/requestBodies/OpenApiUpload'}
       responses:
         '200': {$ref: '#/components/responses/Catalog'}
-        '400':
-          description: Empty or malformed JSON, duplicate keys, trailing data, or excessive nesting (INVALID_JSON)
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
+        '400': {$ref: '#/components/responses/InvalidJson'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
-        '413':
-          description: Request body exceeds 65,536 bytes (CONTRACT_TOO_LARGE)
+        '409':
+          description: Catalog or approvals changed since the preview (CATALOG_CHANGED)
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
-        '415':
-          description: Request body must be uncompressed application/json (UNSUPPORTED_MEDIA_TYPE)
+        '413': {$ref: '#/components/responses/ContractTooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedUploadType'}
+        '422': {$ref: '#/components/responses/InvalidOpenApi'}
+        '500': {$ref: '#/components/responses/Problem'}
+  /api/v1/imports/openapi/preview:
+    post:
+      operationId: previewOpenApi
+      summary: Validate a contract and preview its effect on the catalog and approvals.
+      description: |
+        Accepts the same bounded, uncompressed OpenAPI 3.0 JSON as the import endpoint.
+        Returns the candidate operations with projected approval states, the IDs of approvals
+        that would be revoked, and the current opaque catalog revision. Preview does not change
+        the catalog, approvals, or MCP tool registry. Supply the same document and revision
+        header to the import endpoint to apply a reviewed replacement.
+      requestBody: {$ref: '#/components/requestBodies/OpenApiUpload'}
+      responses:
+        '200':
+          description: Candidate catalog and approval impact
           content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '422':
-          description: Invalid OpenAPI document, unsupported version, reference, or incompatible Orders mapping (INVALID_OPENAPI)
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportPreview'}
+        '400': {$ref: '#/components/responses/InvalidJson'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '413': {$ref: '#/components/responses/ContractTooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedUploadType'}
+        '422': {$ref: '#/components/responses/InvalidOpenApi'}
         '500': {$ref: '#/components/responses/Problem'}
   /api/v1/operations:
     get:
@@ -141,6 +150,20 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
 components:
+  requestBodies:
+    OpenApiUpload:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [openapi, info, paths]
+            properties:
+              openapi:
+                type: string
+                pattern: '^3\.0\.[0-9]+$'
+              info: {type: object}
+              paths: {type: object}
   securitySchemes:
     AdminBearer:
       type: http
@@ -164,7 +187,41 @@ components:
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
+    InvalidJson:
+      description: Empty or malformed JSON, duplicate keys, trailing data, or excessive nesting (INVALID_JSON)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    ContractTooLarge:
+      description: Request body exceeds 65,536 bytes (CONTRACT_TOO_LARGE)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    UnsupportedUploadType:
+      description: Request body must be uncompressed application/json (UNSUPPORTED_MEDIA_TYPE)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    InvalidOpenApi:
+      description: Invalid OpenAPI document, unsupported version, reference, or incompatible Orders mapping (INVALID_OPENAPI)
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
   schemas:
+    ImportPreview:
+      type: object
+      required: [catalogRevision, operations, revokedOperationIds]
+      properties:
+        catalogRevision:
+          type: string
+          format: uuid
+          description: Current opaque catalog revision, including approval changes.
+        operations:
+          type: array
+          items: {$ref: '#/components/schemas/Operation'}
+        revokedOperationIds:
+          type: array
+          items: {type: string}
     Catalog:
       type: object
       required: [imported, operations]

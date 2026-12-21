@@ -11,7 +11,7 @@ Built with Java 21, Spring Boot, the official MCP Java SDK, Swagger Parser, and 
 - **API-first design.** Serve a versioned OpenAPI management contract, import bounded OpenAPI 3.0 documents, and map compatible GET operations to stable MCP names and JSON input schemas.
 - **Explicit execution controls.** Separate operator and MCP bearer credentials, approve or revoke each tool independently, and constrain outbound traffic to fixed fixture paths.
 - **Reliability and observability.** Enforce request quotas, connection and response limits, timeouts, structured errors, cross-boundary request correlation, and a bounded invocation audit.
-- **Reproducible validation.** Run 18 automated tests and a Docker Compose smoke test in CI. Two local benchmark runs recorded zero errors across 150 measured calls.
+- **Reproducible validation.** Run 20 automated tests and a Docker Compose smoke test in CI. Two local benchmark runs recorded zero errors across 150 measured calls.
 
 ## Architecture
 
@@ -58,7 +58,7 @@ Compose publishes the app on the host's IPv4 loopback interface. The synthetic u
 ### Walk through a real tool call
 
 1. Open the [developer console](http://127.0.0.1:8080/) and connect with the generated admin bearer.
-2. Import the sample Orders contract or upload a compatible JSON document. Approve the order details and status GET operations.
+2. Import the sample Orders contract or preview a compatible JSON document and apply the replacement after reviewing its approval impact. Approve the order details and status GET operations.
 3. From a separate terminal, run the included Python 3 MCP client and enter the tool bearer printed by the launcher.
 
    ```sh
@@ -90,6 +90,7 @@ The management API uses the operator bearer. MCP Streamable HTTP uses the tool b
 | Endpoint | Purpose |
 | --- | --- |
 | `POST /api/v1/imports/demo` | Load the bundled Orders contract |
+| `POST /api/v1/imports/openapi/preview` | Validate a candidate and inspect projected approvals and revocations |
 | `POST /api/v1/imports/openapi` | Validate and replace the catalog with an uploaded JSON contract |
 | `GET /api/v1/operations` | List declared operations and approvals |
 | `PUT /api/v1/operations/{operationId}/approval` | Approve or revoke an eligible operation |
@@ -106,7 +107,7 @@ curl --fail-with-body http://127.0.0.1:8080/api/v1/imports/openapi \
   --data-binary @src/main/resources/demo/orders.openapi.json
 ```
 
-The 64 KiB upload limit and 64-level nesting limit bound parsing work. References are rejected. A valid replacement retains equivalent approvals and revokes omitted operations. A rejected import preserves the existing catalog and approvals.
+The 64 KiB upload limit and 64-level nesting limit bound parsing work. References are rejected. A valid replacement retains equivalent approvals and revokes omitted operations. A rejected import preserves the existing catalog and approvals. Preview uses the same validation without changing the catalog or MCP tools. The dashboard applies the reviewed document with the returned `catalogRevision` in `X-APIBridge-Catalog-Revision`. A concurrent approval or catalog change returns `409 CATALOG_CHANGED` and requires a new preview. Direct imports remain available without the optional header.
 
 - [Management OpenAPI](src/main/resources/static/openapi.yaml), also served at `/openapi.yaml`
 - [Synthetic Orders OpenAPI](src/main/resources/demo/orders.openapi.json)
@@ -118,7 +119,7 @@ The 64 KiB upload limit and 64-level nesting limit bound parsing work. Reference
 mvn --batch-mode verify
 ```
 
-The 18 tests cover contract parsing, atomic imports, credential separation, tool discovery and revocation, parameter encoding, upstream failures, concurrent client quotas, and request correlation. GitHub Actions also builds the container, starts the Compose demo, and invokes both tools.
+The 20 tests cover contract parsing, atomic imports and import previews, stale revision conflicts, credential separation, tool discovery and revocation, parameter encoding, upstream failures, concurrent client quotas, and request correlation. GitHub Actions also builds the container, starts the Compose demo, and invokes both tools.
 
 The following results are from a sequential clean-checkout run on macOS arm64 with Java 21, using the local synthetic upstream.
 
@@ -140,4 +141,4 @@ The following results are from a sequential clean-checkout run on macOS arm64 wi
 
 ## Project resources
 
-[Architecture and threat model](docs/architecture.md) · [Benchmarks](docs/benchmark.md) · [Contribution guide](CONTRIBUTING.md) · [Release notes](CHANGELOG.md) · [Portfolio tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1) · [MIT license](LICENSE)
+[Architecture and threat model](docs/architecture.md) · [Development roadmap](docs/roadmap.md) · [Benchmarks](docs/benchmark.md) · [Contribution guide](CONTRIBUTING.md) · [Release notes](CHANGELOG.md) · [Portfolio tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1) · [MIT license](LICENSE)

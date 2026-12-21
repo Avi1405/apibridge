@@ -38,9 +38,15 @@
                     <div class="upload-controls">
                         <input id="openapi-file" type="file" accept=".json,application/json"
                                aria-describedby="upload-size" required disabled>
-                        <button id="upload-openapi" type="submit" disabled>Upload contract</button>
+                        <button id="upload-openapi" type="submit" disabled>Preview contract</button>
                     </div>
-                    <p id="upload-size">Maximum 64 KiB. A successful upload replaces the current catalog.</p>
+                    <p id="upload-size">Maximum 64 KiB. Review the impact before replacing the current catalog.</p>
+                    <div class="import-preview" id="import-preview" hidden>
+                        <p id="preview-operations"></p>
+                        <p id="preview-retained"></p>
+                        <p id="preview-revoked"></p>
+                        <button class="primary" id="apply-import" type="button" disabled>Apply import</button>
+                    </div>
                     <p class="feedback" id="upload-feedback" role="status"></p>
                 </form>
                 <div class="empty" id="operations-empty">Connect as an operator to view operations.</div>
