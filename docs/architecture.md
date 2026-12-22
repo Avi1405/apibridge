@@ -1,12 +1,12 @@
 # APIBridge architecture
 
-Status: v0.1.0 MVP, distributed under the MIT license. The [main CI run](https://github.com/Avi1405/apibridge/actions/runs/50573169609) passed all automated tests and the Docker Compose smoke test. The [project tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1) records the acceptance criteria.
+The MIT-licensed v0.1.0 MVP is released. Development on `main` includes the first v0.2.0 increment, import preview and conditional apply. Its [post-merge CI run](https://github.com/Avi1405/apibridge/actions/runs/50890899243) passed all 20 automated tests and the Docker Compose smoke test. The [project tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1) records the MVP acceptance criteria.
 
 [Portfolio issue and MVP acceptance criteria](https://github.com/Avi1405/Avi1405.github.io/issues/1)
 
 ## Product and delivery
 
-An operator imports the bundled Orders contract or uploads compatible OpenAPI 3.0 JSON, approves either or both read routes, and connects an MCP client. The client discovers approved tools, calls them with an order ID and an optional tag, and receives structured synthetic order data. The dashboard shows the outcome in the invocation audit. Approval starts empty on every restart.
+An operator imports the bundled Orders contract or previews and applies compatible OpenAPI 3.0 JSON, approves either or both read routes, and connects an MCP client. The client discovers approved tools, calls them with an order ID and an optional tag, and receives structured synthetic order data. The dashboard shows the outcome in the invocation audit. Approval starts empty on every restart.
 
 | Phase | Scope | Exit criterion |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ An operator imports the bundled Orders contract or uploads compatible OpenAPI 3.
 | 2 · Generalize contracts | Bounded OpenAPI 3.x uploads, offline reference policy, multiple locally configured read-only routes, supported parameter constraints and collision checks | Operators can onboard another trusted read-only contract. Invalid, oversized, ambiguous, and unsupported imports fail atomically. |
 | 3 · Operational readiness | Per-client rate limits, correlation across boundaries, metrics, Docker Compose, measured behavior and release notes | A concurrent test exercises configured limits. The demo runs from Compose. Operating assumptions and measurement conditions are documented. Confirm the license before publishing a release. |
 
-Phase 1 covers the suggested first PR and proves the core behavior across the dashboard, management API, MCP transport, and REST upstream. Individual identities, persistent approvals, deployment across replicas, and production networking belong to follow-up design.
+The table records the original MVP delivery plan. The released slice proves the core behavior across the dashboard, management API, MCP transport, and REST upstream. Bounded Orders uploads and operational readiness are complete. Multi-source generalization, individual identities, persistent approvals, deployment across replicas, and production networking belong to follow-up design.
 
 The [v0.2.0 development roadmap](roadmap.md) breaks the next phase into small, independently reviewable feature PRs.
 
@@ -130,6 +130,7 @@ apibridge/
 | Java 21, Spring Boot 3.5, SDK 1.1 Streamable HTTP | Use the SDK servlet and real SDK client on the 2025-11-25 protocol family. Keep Spring MVC for management and static assets. There is no LLM dependency. [Spring Boot system requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html) · [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [MCP Java SDK releases](https://github.com/modelcontextprotocol/java-sdk/releases) |
 | OpenAPI-first management and upstream contracts | Serve the checked-in management specification directly. Parse bundled and uploaded JSON with the same size, nesting, and reference checks before handing the JSON tree to Swagger Parser. Contract and integration tests cover the runnable behavior. [Swagger Parser](https://github.com/swagger-api/swagger-parser) |
 | Fixed fixture operation policy | Import lists the operations declared in the contract. Only the two application-owned Orders GET paths with their expected operation IDs and parameter shapes can be approved. Tool names derive from the fixed source and operation ID. Curated MCP descriptions keep upstream text out of model-facing instructions. |
+| Revision-guarded imports | An opaque catalog revision changes on successful replacement and effective approval changes. Validation runs before locking, then preview or conditional apply evaluates the catalog under the same lock. A stale conditional apply returns `409 CATALOG_CHANGED`. Direct API imports can omit the revision for compatibility. |
 | In-memory state and static browser assets | Catalog, counters, per-client quotas, and the latest 100 tool executions live in one process. Replicas would have independent state and quotas. A page with HTML, CSS, and JavaScript calls the same management API available to other clients. |
 | Separate bearer credentials | One operator bearer protects management routes. Distinct caller bearers protect MCP. Each client ID has its own fixed 60-second window and a configured request quota. The bootstrap script generates both. The dashboard retains its entered operator credential in memory for the open page. The fixture uses a third random credential, generated and retained server-side. |
 
@@ -138,7 +139,7 @@ apibridge/
 | Boundary | Control |
 | --- | --- |
 | Browser or other local client → APIBridge | The native demo binds to and accepts peers only on IPv4 loopback. Compose binds inside its private network and publishes to IPv4 loopback on the host. Both check the numeric loopback Host header and any Origin header. The dashboard uses same-origin requests and a restrictive CSP. Bearers are scope-specific. No CORS or browser-persisted credentials. |
-| OpenAPI document → catalog | The upload endpoint accepts uncompressed OpenAPI 3.0 JSON up to 64 KiB and 64 nesting levels. Duplicate keys, trailing bytes other than JSON whitespace, and all `$ref` and `$dynamicRef` keys are rejected. Swagger parses the JSON tree directly without running its resolver. A rejected upload leaves the current catalog and approval untouched. |
+| OpenAPI document → catalog | The preview and upload endpoints accept uncompressed OpenAPI 3.0 JSON up to 64 KiB and 64 nesting levels. Duplicate keys, trailing bytes other than JSON whitespace, and all `$ref` and `$dynamicRef` keys are rejected. Swagger parses the JSON tree directly without running its resolver. Preview is read-only. Invalid uploads and stale conditional imports preserve the catalog and approvals. |
 | Catalog → discovery and execution | Approval and the exact GET allowlist are both required. The POST fixture operation is visible as ineligible. MCP names and input schemas come from the mapped operation, and descriptions come from application-owned text. |
 | Tool arguments → upstream | Only known string parameters are accepted. IDs use a restricted single-segment alphabet and query values are percent-encoded. Scheme, IP, port, method, and headers are constructed internally. A 16 KiB MCP request cap bounds protocol payloads. |
 | Bridge → Orders | HTTP is restricted to the in-process fixture on numeric IPv4 loopback. The client disables redirects and proxies, sets a one-second connection timeout and a two-second total deadline, and caps response bodies at 16 KiB. The fixture's bearer is attached internally. |
@@ -154,7 +155,7 @@ Use the following points to explain the design and its tradeoffs in an engineeri
 | Topic | Implementation and tradeoff |
 | --- | --- |
 | API-first integration | The management API is checked in as OpenAPI and serves its own contract. Swagger Parser produces operation metadata, then the application applies fixture-specific execution rules. This keeps protocol mapping testable as the supported subset evolves. |
-| Approval consistency | `OperationCatalog` validates uploads before the synchronized replacement. Equivalent routes retain approval, and removed routes are deregistered. The handler rechecks approval before execution to protect against stale discovery results. |
+| Approval consistency | `OperationCatalog` validates uploads before the synchronized replacement. The revision check prevents a reviewed import from applying after another operator session changes the catalog or its approvals. Equivalent routes retain approval, and removed routes are deregistered. The handler rechecks approval before execution to protect against stale discovery results. |
 | SSRF and input validation | The approved metadata supplies a fixed application-owned method and path. The HTTP client builds requests against a configured numeric loopback origin, percent-encodes parameters, disables redirects, and bounds time and response bytes. OpenAPI references are rejected before parser resolution. |
 | Concurrency and quotas | Each authenticated client has an independent synchronized fixed 60-second window. This makes the limit deterministic in a single process, with possible bursts at window boundaries. A shared rate limiter or sliding window would be a natural extension for multiple replicas. |
 | Observability | A server-generated UUID follows the invocation across HTTP, MCP metadata, and audit storage. The audit is bounded at 100 events, and cumulative counters capture outcomes and request rejections. Persistent observability would require durable storage and an external metrics backend. |
@@ -165,5 +166,6 @@ Use the following points to explain the design and its tradeoffs in an engineeri
 - The integration suite exercises the SDK over real HTTP, with explicit tests for rejected uploads preserving approvals, MCP tool revocation, bounded responses, and sanitized upstream failures.
 - The concurrent quota test sends eight calls from a client with three remaining POSTs. Three calls succeed, five return HTTP 429, and another client retains its independent quota.
 - The initial Compose run exposed a startup connection reset. A bounded readiness retry and container log capture resolved the race, and the Compose smoke test passed on the merged main branch.
+- Chrome end-to-end verification confirmed that preview preserves both approvals, rejects stale application after another operator session changes an approval, and removes only the planned route on a fresh apply. Malformed JSON left the remaining approval intact, and an MCP smoke client discovered and invoked the retained tool. [PR #4 review and verification](https://github.com/Avi1405/apibridge/pull/4)
 
 [Integration tests](../src/test/java/dev/apibridge/execution/) · [Benchmark methodology](benchmark.md) · [GitHub Actions](https://github.com/Avi1405/apibridge/actions/workflows/ci.yml)

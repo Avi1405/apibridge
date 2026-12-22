@@ -4,6 +4,8 @@ Connect a Streamable HTTP client to `http://127.0.0.1:8080/mcp` with `Authorizat
 
 The bundled OpenAPI document is the source for the operation ID, path, and supported parameters. Discovery advertises each operation following its own explicit approval.
 
+Import preview leaves discovery and approvals untouched. A successful replacement retains equivalent approved routes and removes approved tools whose routes are omitted. An invalid import or stale conditional application leaves discoverable tools unchanged. Refresh `tools/list` after applying an import that removes an approved route.
+
 | Operation | Tool | Fixture request |
 | --- | --- | --- |
 | `getOrder` | `orders_getOrder` | `GET /orders/{orderId}` |
