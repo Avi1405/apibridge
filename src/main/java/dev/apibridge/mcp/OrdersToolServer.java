@@ -62,8 +62,8 @@ public class OrdersToolServer {
         return catalog.setApproval(operationId, approved, this::expose);
     }
 
-    public OperationCatalog.Snapshot upload(InputStream input, String expectedRevision) throws IOException {
-        return catalog.upload(input, expectedRevision, route -> server.removeTool(route.toolName()));
+    public OperationCatalog.Snapshot upload(InputStream input, String expectedRevision, String previewToken) throws IOException {
+        return catalog.upload(input, expectedRevision, previewToken, route -> server.removeTool(route.toolName()));
     }
 
     private void expose(OrderRoute route, boolean enabled) {
@@ -78,6 +78,7 @@ public class OrdersToolServer {
                 .name(route.toolName())
                 .description(route.kind().description() + " The optional tag is echoed by the Orders API.")
                 .inputSchema(schema)
+                .outputSchema(route.kind().responseSchema().jsonSchema())
                 .build();
         server.addTool(new SyncToolSpecification(tool,
                 (context, request) -> call(route, request.arguments(), (McpRequest) context.get(McpRequest.ATTRIBUTE))));

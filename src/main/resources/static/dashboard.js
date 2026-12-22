@@ -230,7 +230,10 @@ applyButton.addEventListener("click", () => {
         preview = null;
         catalog = await request("/imports/openapi", {
             method: "POST",
-            headers: { "X-APIBridge-Catalog-Revision": reviewed.result.catalogRevision },
+            headers: {
+                "X-APIBridge-Catalog-Revision": reviewed.result.catalogRevision,
+                "X-APIBridge-Preview-Token": reviewed.result.previewToken
+            },
             body: reviewed.file
         });
         uploadFile.value = "";

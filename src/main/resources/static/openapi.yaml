@@ -25,27 +25,38 @@ paths:
       description: |
         Submit the raw JSON document as application/json, up to 65,536 bytes and 64 nesting levels.
         This endpoint accepts uncompressed request bodies.
-        Include one or both supported fixture routes with the sample parameter schemas.
+        Include one or both supported fixture routes with the sample parameter and response schemas.
         The supported routes are getOrder at GET /orders/{orderId} and
         getOrderStatus at GET /orders/{orderId}/status. Server URLs and descriptions are inert.
         Successful replacements preserve approval for equivalent routes and revoke omitted routes.
         Rejected uploads leave the catalog and approvals unchanged.
-        Call the preview endpoint first to review approval changes, then send the same document
-        with its catalog revision to apply only if the catalog and approvals are unchanged.
+        Call the preview endpoint first to review approval changes, then send the exact same
+        document bytes with both preview headers. The revision guards the active catalog and
+        approvals; the server-issued token binds the reviewed document to that revision.
+        Omitting both headers performs a direct import without preview.
       parameters:
         - name: X-APIBridge-Catalog-Revision
           in: header
           required: false
-          description: Opaque catalog revision returned by the import preview. An outdated revision rejects the replacement.
+          description: Opaque catalog revision returned by preview. Required together with X-APIBridge-Preview-Token for a reviewed import.
           schema: {type: string, format: uuid}
+        - name: X-APIBridge-Preview-Token
+          in: header
+          required: false
+          description: Server-issued token binding the exact document bytes to the catalog revision returned by preview.
+          schema: {type: string, pattern: '^[a-f0-9]{64}$'}
       requestBody: {$ref: '#/components/requestBodies/OpenApiUpload'}
       responses:
         '200': {$ref: '#/components/responses/Catalog'}
-        '400': {$ref: '#/components/responses/InvalidJson'}
+        '400':
+          description: Invalid JSON (INVALID_JSON) or missing one of the two preview headers (PREVIEW_REQUIRED)
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
         '409':
-          description: Catalog or approvals changed since the preview (CATALOG_CHANGED)
+          description: Catalog or approvals changed since preview (CATALOG_CHANGED), or the token does not match the document and revision (PREVIEW_MISMATCH)
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -60,9 +71,10 @@ paths:
       description: |
         Accepts the same bounded, uncompressed OpenAPI 3.0 JSON as the import endpoint.
         Returns the candidate operations with projected approval states, the IDs of approvals
-        that would be revoked, and the current opaque catalog revision. Preview does not change
-        the catalog, approvals, or MCP tool registry. Supply the same document and revision
-        header to the import endpoint to apply a reviewed replacement.
+        that would be revoked, the current opaque catalog revision, and a token binding the
+        exact document bytes to that revision. Preview does not change the catalog, approvals,
+        or MCP tool registry. Supply the exact document and both preview headers to apply the
+        reviewed replacement. Tokens become invalid after catalog or approval changes or restart.
       requestBody: {$ref: '#/components/requestBodies/OpenApiUpload'}
       responses:
         '200':
@@ -203,19 +215,23 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
     InvalidOpenApi:
-      description: Invalid OpenAPI document, unsupported version, reference, or incompatible Orders mapping (INVALID_OPENAPI)
+      description: Invalid OpenAPI document, unsupported version, reference, or incompatible Orders input or response schema (INVALID_OPENAPI)
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
   schemas:
     ImportPreview:
       type: object
-      required: [catalogRevision, operations, revokedOperationIds]
+      required: [catalogRevision, previewToken, operations, revokedOperationIds]
       properties:
         catalogRevision:
           type: string
           format: uuid
           description: Current opaque catalog revision, including approval changes.
+        previewToken:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: Server-issued token for the exact uploaded document and catalog revision.
         operations:
           type: array
           items: {$ref: '#/components/schemas/Operation'}

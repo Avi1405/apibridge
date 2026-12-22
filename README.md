@@ -10,10 +10,10 @@ The latest published release is v0.1.0. This README describes `main`, which incl
 
 ## Engineering highlights
 
-- **API-first design.** Serve a versioned OpenAPI management contract, import bounded OpenAPI 3.0 documents, and map compatible GET operations to stable MCP names and JSON input schemas.
+- **API-first design.** Serve a versioned OpenAPI management contract, import bounded OpenAPI 3.0 documents, and map compatible GET operations to stable MCP names and JSON input and output schemas.
 - **Explicit execution controls.** Separate operator and MCP bearer credentials, approve or revoke each tool independently, and constrain outbound traffic to fixed fixture paths.
 - **Reliability and observability.** Enforce request quotas, connection and response limits, timeouts, structured errors, cross-boundary request correlation, and a bounded invocation audit.
-- **Reproducible validation.** Run 20 automated tests and a Docker Compose smoke test in CI. Two local benchmark runs recorded zero errors across 150 measured calls.
+- **Reproducible validation.** Run 24 automated tests and a Docker Compose smoke test in CI. Two local benchmark runs recorded zero errors across 150 measured calls.
 
 ## Architecture
 
@@ -100,7 +100,7 @@ The management API uses the operator bearer. MCP Streamable HTTP uses the tool b
 | `GET /api/v1/metrics` | Inspect cumulative outcomes, duration, and rate-limit rejections |
 | `POST /mcp` | Initialize, discover, and invoke tools through MCP |
 
-Preview a compatible contract using the operator token. The response includes candidate operations, projected approvals, approval IDs that would be revoked, and the catalog revision.
+Preview a compatible contract using the operator token. The response includes candidate operations, projected approvals, approval IDs that would be revoked, the catalog revision, and a server-issued preview token.
 
 ```sh
 CONTRACT_PATH=src/main/resources/demo/orders.openapi.json
@@ -112,19 +112,26 @@ PREVIEW_RESPONSE=$(curl --fail-with-body --silent --show-error \
   printf '%s\n' "$PREVIEW_RESPONSE" | python3 -m json.tool
 ```
 
-After reviewing the approval impact, apply the same document with the revision from the preview.
+After reviewing the approval impact, apply the exact document bytes with both values from the preview.
 
 ```sh
 CATALOG_REVISION=$(printf '%s' "$PREVIEW_RESPONSE" | \
   python3 -c 'import json,sys,uuid; print(uuid.UUID(json.load(sys.stdin)["catalogRevision"]))') &&
+PREVIEW_TOKEN=$(printf '%s' "$PREVIEW_RESPONSE" | \
+  python3 -c 'import json,re,sys; token=json.load(sys.stdin)["previewToken"]; print(token) if re.fullmatch("[a-f0-9]{64}", token) else sys.exit("Invalid preview token")') &&
 curl --fail-with-body http://127.0.0.1:8080/api/v1/imports/openapi \
   -H "Authorization: Bearer ${APIBRIDGE_ADMIN_TOKEN}" \
   -H "X-APIBridge-Catalog-Revision: ${CATALOG_REVISION}" \
+  -H "X-APIBridge-Preview-Token: ${PREVIEW_TOKEN}" \
   -H 'Content-Type: application/json' \
   --data-binary "@${CONTRACT_PATH}"
 ```
 
-The 64 KiB upload limit and 64-level nesting limit bound parsing work. References are rejected. A valid replacement retains equivalent approvals and revokes omitted operations. A rejected import preserves the existing catalog and approvals. Preview uses the same validation without changing the catalog or MCP tools. The dashboard applies the reviewed document with the returned `catalogRevision` in `X-APIBridge-Catalog-Revision`. A concurrent approval or catalog change returns `409 CATALOG_CHANGED` and requires a new preview. Direct imports remain available without the optional header.
+The 64 KiB upload limit and 64-level nesting limit bound parsing work. References and incompatible input or response schemas are rejected. A valid replacement retains equivalent approvals and revokes omitted operations. Preview uses the same validation without changing the catalog or MCP tools.
+
+The dashboard sends the returned `catalogRevision` and `previewToken` with the reviewed file. The token is an HMAC over the revision and SHA-256 digest of the raw document, using a process-local key. A concurrent approval or catalog change returns `409 CATALOG_CHANGED`. Different document bytes or an invalid token return `409 PREVIEW_MISMATCH`. Missing either preview header returns `400 PREVIEW_REQUIRED`. All rejected imports preserve the catalog and approvals. Direct imports remain available by omitting both headers.
+
+The supported Orders response schemas require route-specific fields and types. MCP discovery advertises the fixed JSON output schemas. The bridge validates successful upstream objects against those schemas and returns `INVALID_UPSTREAM_RESPONSE` for incompatible payloads.
 
 - [Management OpenAPI](src/main/resources/static/openapi.yaml), also served at `/openapi.yaml`
 - [Synthetic Orders OpenAPI](src/main/resources/demo/orders.openapi.json)
@@ -136,7 +143,7 @@ The 64 KiB upload limit and 64-level nesting limit bound parsing work. Reference
 mvn --batch-mode verify
 ```
 
-The 20 tests cover contract parsing, atomic imports and import previews, stale revision conflicts, credential separation, tool discovery and revocation, parameter encoding, upstream failures, concurrent client quotas, and request correlation. GitHub Actions also builds the container, starts the Compose demo, and invokes both tools.
+The 24 tests cover contract parsing, exact-document preview tokens, atomic imports, stale revision conflicts, credential separation, tool input and output schemas, discovery and revocation, parameter encoding, upstream response validation and failures, concurrent client quotas, and request correlation. GitHub Actions also builds the container, starts the Compose demo, and invokes both tools.
 
 The import-preview increment passed browser verification for valid imports, malformed JSON, and concurrent approval changes. An MCP client then discovered and called the retained tool. [Feature PR and verification](https://github.com/Avi1405/apibridge/pull/4) · [Post-merge CI](https://github.com/Avi1405/apibridge/actions/runs/50890899243)
 
@@ -151,7 +158,7 @@ The following results are from a sequential clean-checkout run on macOS arm64 wi
 
 ## Security, design choices, and scope
 
-- Uploaded contracts are untrusted data. The supported execution subset is two configured Orders GET operations with exact parameter constraints. Tool arguments cannot select an upstream host, request method, or credentials.
+- Uploaded contracts are untrusted data. The supported execution subset is two configured Orders GET operations with exact parameter constraints and route-specific output schemas. Tool arguments cannot select an upstream host, request method, or credentials.
 - Operator and client bearer tokens have separate scopes. Each configured MCP client receives a configurable 60-second request quota, defaulting to 120 authenticated POSTs.
 - The local service uses a single process with in-memory approvals, quotas, metrics, and audit history. State resets on restart.
 - The design guide describes the additional controls needed for production TLS, identities, durable state, replica-wide quotas, and egress policy.

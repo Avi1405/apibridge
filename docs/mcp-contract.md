@@ -4,7 +4,7 @@ Connect a Streamable HTTP client to `http://127.0.0.1:8080/mcp` with `Authorizat
 
 The bundled OpenAPI document is the source for the operation ID, path, and supported parameters. Discovery advertises each operation following its own explicit approval.
 
-Import preview leaves discovery and approvals untouched. A successful replacement retains equivalent approved routes and removes approved tools whose routes are omitted. An invalid import or stale conditional application leaves discoverable tools unchanged. Refresh `tools/list` after applying an import that removes an approved route.
+Import preview leaves discovery and approvals untouched. A conditional replacement requires the preview’s catalog revision and server-issued token for the exact document bytes. A successful replacement retains equivalent approved routes and removes approved tools whose routes are omitted. Invalid imports, stale revisions, and substituted documents leave discoverable tools unchanged. Refresh `tools/list` after applying an import that removes an approved route.
 
 | Operation | Tool | Fixture request |
 | --- | --- | --- |
@@ -25,7 +25,14 @@ Both tools use the same input schema.
 }
 ```
 
-`tag` allows printable Unicode text and is passed as one encoded query value. A successful call returns the upstream JSON object as MCP `structuredContent`. Both tools return the order ID, status, and supplied tag when present. Order details also includes the total in cents. A sample order is `A-100`.
+`tag` allows printable Unicode text and is passed as one encoded query value. A successful call returns the upstream JSON object as MCP `structuredContent`. Both tools advertise an `outputSchema` with the following required fields. `tag` is an optional string for both.
+
+| Tool | Required output fields |
+| --- | --- |
+| `orders_getOrder` | `id` (string), `status` (string), `totalCents` (nonnegative integer) |
+| `orders_getOrderStatus` | `id` (string), `status` (string) |
+
+The bridge validates required fields, types, and unexpected properties before returning a result. The fixed output schemas set `additionalProperties: false`. A sample order is `A-100`.
 
 | Condition | Client sees |
 | --- | --- |
@@ -40,7 +47,7 @@ Both tools use the same input schema.
 | Other upstream non-2xx or redirect | Tool error `UPSTREAM_REJECTED` |
 | Transport failure | Tool error `UPSTREAM_UNAVAILABLE` |
 | Oversized successful response | Tool error `RESPONSE_TOO_LARGE` |
-| Successful response with invalid JSON, media type, or shape | Tool error `INVALID_UPSTREAM_RESPONSE` |
+| Successful response with invalid JSON, media type, or a schema violation | Tool error `INVALID_UPSTREAM_RESPONSE` |
 | Unexpected execution failure | Tool error `INTERNAL_ERROR` |
 
 Tool errors set `isError: true` and contain a fixed text message with the error code. Calls that reach a tool handler produce an audit event, including validation errors. Authentication failures, quota rejections, discovery, and SDK-level unknown-tool requests do not reach the tool handler. The per-client quota counts all authenticated MCP POSTs. APIBridge sends one GET per admitted call and does not retry upstream statuses. Each accepted tool result carries the server-generated HTTP `X-Request-Id` in `_meta["dev.apibridge/requestId"]`. Use that value as the invocation ID in the operator audit.
