@@ -108,15 +108,15 @@ PREVIEW_RESPONSE=$(curl --fail-with-body --silent --show-error \
   http://127.0.0.1:8080/api/v1/imports/openapi/preview \
   -H "Authorization: Bearer ${APIBRIDGE_ADMIN_TOKEN}" \
   -H 'Content-Type: application/json' \
-  --data-binary "@${CONTRACT_PATH}")
-printf '%s\n' "$PREVIEW_RESPONSE" | python3 -m json.tool
+  --data-binary "@${CONTRACT_PATH}") &&
+  printf '%s\n' "$PREVIEW_RESPONSE" | python3 -m json.tool
 ```
 
 After reviewing the approval impact, apply the same document with the revision from the preview.
 
 ```sh
 CATALOG_REVISION=$(printf '%s' "$PREVIEW_RESPONSE" | \
-  python3 -c 'import json,sys; print(json.load(sys.stdin)["catalogRevision"])')
+  python3 -c 'import json,sys,uuid; print(uuid.UUID(json.load(sys.stdin)["catalogRevision"]))') &&
 curl --fail-with-body http://127.0.0.1:8080/api/v1/imports/openapi \
   -H "Authorization: Bearer ${APIBRIDGE_ADMIN_TOKEN}" \
   -H "X-APIBridge-Catalog-Revision: ${CATALOG_REVISION}" \
@@ -138,7 +138,7 @@ mvn --batch-mode verify
 
 The 20 tests cover contract parsing, atomic imports and import previews, stale revision conflicts, credential separation, tool discovery and revocation, parameter encoding, upstream failures, concurrent client quotas, and request correlation. GitHub Actions also builds the container, starts the Compose demo, and invokes both tools.
 
-The import-preview increment passed browser verification for valid imports, malformed JSON, concurrent approval changes, and a real MCP call after the reviewed replacement. [Feature PR and verification](https://github.com/Avi1405/apibridge/pull/4) · [Post-merge CI](https://github.com/Avi1405/apibridge/actions/runs/50890899243)
+The import-preview increment passed browser verification for valid imports, malformed JSON, and concurrent approval changes. An MCP client then discovered and called the retained tool. [Feature PR and verification](https://github.com/Avi1405/apibridge/pull/4) · [Post-merge CI](https://github.com/Avi1405/apibridge/actions/runs/50890899243)
 
 The following results are from a sequential clean-checkout run on macOS arm64 with Java 21, using the local synthetic upstream.
 
