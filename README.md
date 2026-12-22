@@ -6,6 +6,8 @@
 
 Built with Java 21, Spring Boot, the official MCP Java SDK, Swagger Parser, and Docker Compose. The demo includes a developer console, a versioned management API, a real MCP server, and a synthetic local Orders API.
 
+The latest published release is v0.1.0. This README describes `main`, which includes the first completed increment of the [v0.2.0 roadmap](docs/roadmap.md).
+
 ## Engineering highlights
 
 - **API-first design.** Serve a versioned OpenAPI management contract, import bounded OpenAPI 3.0 documents, and map compatible GET operations to stable MCP names and JSON input schemas.
@@ -98,13 +100,28 @@ The management API uses the operator bearer. MCP Streamable HTTP uses the tool b
 | `GET /api/v1/metrics` | Inspect cumulative outcomes, duration, and rate-limit rejections |
 | `POST /mcp` | Initialize, discover, and invoke tools through MCP |
 
-Import a compatible contract with the operator token.
+Preview a compatible contract using the operator token. The response includes candidate operations, projected approvals, approval IDs that would be revoked, and the catalog revision.
 
 ```sh
-curl --fail-with-body http://127.0.0.1:8080/api/v1/imports/openapi \
+CONTRACT_PATH=src/main/resources/demo/orders.openapi.json
+PREVIEW_RESPONSE=$(curl --fail-with-body --silent --show-error \
+  http://127.0.0.1:8080/api/v1/imports/openapi/preview \
   -H "Authorization: Bearer ${APIBRIDGE_ADMIN_TOKEN}" \
   -H 'Content-Type: application/json' \
-  --data-binary @src/main/resources/demo/orders.openapi.json
+  --data-binary "@${CONTRACT_PATH}")
+printf '%s\n' "$PREVIEW_RESPONSE" | python3 -m json.tool
+```
+
+After reviewing the approval impact, apply the same document with the revision from the preview.
+
+```sh
+CATALOG_REVISION=$(printf '%s' "$PREVIEW_RESPONSE" | \
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["catalogRevision"])')
+curl --fail-with-body http://127.0.0.1:8080/api/v1/imports/openapi \
+  -H "Authorization: Bearer ${APIBRIDGE_ADMIN_TOKEN}" \
+  -H "X-APIBridge-Catalog-Revision: ${CATALOG_REVISION}" \
+  -H 'Content-Type: application/json' \
+  --data-binary "@${CONTRACT_PATH}"
 ```
 
 The 64 KiB upload limit and 64-level nesting limit bound parsing work. References are rejected. A valid replacement retains equivalent approvals and revokes omitted operations. A rejected import preserves the existing catalog and approvals. Preview uses the same validation without changing the catalog or MCP tools. The dashboard applies the reviewed document with the returned `catalogRevision` in `X-APIBridge-Catalog-Revision`. A concurrent approval or catalog change returns `409 CATALOG_CHANGED` and requires a new preview. Direct imports remain available without the optional header.
@@ -120,6 +137,8 @@ mvn --batch-mode verify
 ```
 
 The 20 tests cover contract parsing, atomic imports and import previews, stale revision conflicts, credential separation, tool discovery and revocation, parameter encoding, upstream failures, concurrent client quotas, and request correlation. GitHub Actions also builds the container, starts the Compose demo, and invokes both tools.
+
+The import-preview increment passed browser verification for valid imports, malformed JSON, concurrent approval changes, and a real MCP call after the reviewed replacement. [Feature PR and verification](https://github.com/Avi1405/apibridge/pull/4) · [Post-merge CI](https://github.com/Avi1405/apibridge/actions/runs/50890899243)
 
 The following results are from a sequential clean-checkout run on macOS arm64 with Java 21, using the local synthetic upstream.
 
