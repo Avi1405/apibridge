@@ -7,6 +7,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +93,10 @@ class ApiBridgeIntegrationTest {
             assertThat(schema.required()).containsExactly("orderId");
             assertThat(schema.properties()).containsOnlyKeys("orderId", "tag");
             assertThat(schema.additionalProperties()).isFalse();
+            JsonNode outputSchema = json.valueToTree(mcp.listTools().tools().getFirst().outputSchema());
+            assertThat(outputSchema.path("required")).isEqualTo(json.readTree("[\"id\",\"status\",\"totalCents\"]"));
+            assertThat(outputSchema.path("properties").path("totalCents").path("type").asText()).isEqualTo("integer");
+            assertThat(outputSchema.path("additionalProperties").asBoolean()).isFalse();
 
             for (Map<String, Object> invalid : List.<Map<String, Object>>of(Map.of(), Map.of("orderId", 42),
                     Map.of("orderId", "A/100"), Map.of("orderId", ".."),
@@ -168,8 +173,13 @@ class ApiBridgeIntegrationTest {
                 "/api/v1/audit", "/api/v1/metrics");
         assertThat(parsed.getOpenAPI().getPaths().get(UPLOAD).getPost().getResponses())
                 .containsKeys("200", "400", "401", "403", "409", "413", "415", "422", "500");
+        assertThat(parsed.getOpenAPI().getPaths().get(UPLOAD).getPost().getParameters())
+                .extracting(parameter -> parameter.getName())
+                .containsExactlyInAnyOrder("X-APIBridge-Catalog-Revision", "X-APIBridge-Preview-Token");
         assertThat(parsed.getOpenAPI().getPaths().get(PREVIEW).getPost().getResponses())
                 .containsKeys("200", "400", "401", "403", "413", "415", "422", "500");
+        assertThat(parsed.getOpenAPI().getComponents().getSchemas().get("ImportPreview").getRequired())
+                .contains("catalogRevision", "previewToken");
 
         for (String invalid : new String[]{"", "{", "{}", "{\"approved\":\"true\"}",
                 "{\"approved\":true,\"approved\":false}", "{\"approved\":true} {}"}) {
@@ -294,6 +304,11 @@ class ApiBridgeIntegrationTest {
             assertThat(admin("PUT", statusApproval, "{\"approved\":true}").statusCode()).isEqualTo(200);
             assertThat(client.listTools().tools()).extracting(Tool::name)
                     .containsExactlyInAnyOrder(TOOL_NAME, "orders_getOrderStatus");
+            var statusTool = client.listTools().tools().stream().filter(tool -> tool.name().equals("orders_getOrderStatus"))
+                    .findFirst().orElseThrow();
+            JsonNode statusSchema = json.valueToTree(statusTool.outputSchema());
+            assertThat(statusSchema.path("required")).isEqualTo(json.readTree("[\"id\",\"status\"]"));
+            assertThat(statusSchema.path("properties").has("totalCents")).isFalse();
             var status = client.callTool(call("orders_getOrderStatus", Map.of("orderId", "A-101", "tag", "+ &")));
             JsonNode payload = json.valueToTree(status.structuredContent());
             assertThat(payload).isEqualTo(json.readTree("""
@@ -329,6 +344,7 @@ class ApiBridgeIntegrationTest {
             assertThat(response.statusCode()).isEqualTo(200);
             JsonNode preview = body(response);
             assertThat(preview.path("catalogRevision").asText()).isNotBlank();
+            assertThat(preview.path("previewToken").asText()).matches("[a-f0-9]{64}");
             assertThat(preview.path("revokedOperationIds")).isEqualTo(json.readTree("[\"getOrderStatus\"]"));
             assertThat(preview.path("operations")).hasSize(2).anySatisfy(operation -> {
                 assertThat(operation.path("operationId").asText()).isEqualTo("getOrder");
@@ -342,7 +358,7 @@ class ApiBridgeIntegrationTest {
             assertRejectedUpload(send("POST", PREVIEW, TOOL, replacement, null), 401, "UNAUTHORIZED", existing);
             assertThat(client.listTools().tools()).isEqualTo(exposed);
 
-            var applied = applyPreview(replacement, preview.path("catalogRevision").asText());
+            var applied = applyPreview(replacement, preview);
             assertThat(applied.statusCode()).isEqualTo(200);
             assertThat(body(applied).path("operations")).isEqualTo(preview.path("operations"));
             assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
@@ -362,7 +378,7 @@ class ApiBridgeIntegrationTest {
         assertThat(admin("PUT", OPERATIONS + "/getOrderStatus/approval", "{\"approved\":true}").statusCode()).isEqualTo(200);
         JsonNode changed = body(admin("GET", OPERATIONS, null));
         try (var client = connect()) {
-            assertRejectedUpload(applyPreview(replacement, preview.path("catalogRevision").asText()),
+            assertRejectedUpload(applyPreview(replacement, preview),
                     409, "CATALOG_CHANGED", changed);
             assertThat(client.listTools().tools()).extracting(Tool::name)
                     .containsExactlyInAnyOrder(TOOL_NAME, "orders_getOrderStatus");
@@ -370,9 +386,84 @@ class ApiBridgeIntegrationTest {
             JsonNode refreshed = body(admin("POST", PREVIEW, replacement));
             assertThat(refreshed.path("catalogRevision").asText()).isNotEqualTo(preview.path("catalogRevision").asText());
             assertThat(refreshed.path("revokedOperationIds")).isEqualTo(json.readTree("[\"getOrderStatus\"]"));
-            assertThat(applyPreview(replacement, refreshed.path("catalogRevision").asText()).statusCode()).isEqualTo(200);
+            assertThat(applyPreview(replacement, refreshed).statusCode()).isEqualTo(200);
             assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
         }
+    }
+
+    @Test
+    void rejectsDifferentDocumentOrMissingPreviewHeadersWithoutChangingApprovals() throws Exception {
+        approveDemo();
+        assertThat(admin("PUT", OPERATIONS + "/getOrderStatus/approval", "{\"approved\":true}").statusCode()).isEqualTo(200);
+        JsonNode existing = body(admin("GET", OPERATIONS, null));
+        String original = ordersSpec();
+        var document = json.readTree(original);
+        ((ObjectNode) document.path("paths")).remove(OrderRoute.Kind.STATUS.path());
+        String replacement = document.toString();
+        JsonNode preview = body(admin("POST", PREVIEW, original));
+        assertThat(preview.path("revokedOperationIds")).isEmpty();
+        String revision = preview.path("catalogRevision").asText();
+        String token = preview.path("previewToken").asText();
+
+        try (var client = connect()) {
+            var exposed = client.listTools().tools();
+            assertThat(exposed).extracting(Tool::name).containsExactlyInAnyOrder(TOOL_NAME, "orders_getOrderStatus");
+            assertRejectedUpload(applyPreview(replacement, preview), 409, "PREVIEW_MISMATCH", existing);
+            assertRejectedUpload(applyPreview(original + " ", preview), 409, "PREVIEW_MISMATCH", existing);
+            assertRejectedUpload(applyWithHeaders(original, revision, null), 400, "PREVIEW_REQUIRED", existing);
+            assertRejectedUpload(applyWithHeaders(original, null, token), 400, "PREVIEW_REQUIRED", existing);
+            assertRejectedUpload(applyWithHeaders(original, revision, "invalid"), 409, "PREVIEW_MISMATCH", existing);
+            assertThat(client.listTools().tools()).isEqualTo(exposed);
+
+            JsonNode refreshed = body(admin("POST", PREVIEW, replacement));
+            assertThat(refreshed.path("catalogRevision").asText()).isEqualTo(revision);
+            assertThat(refreshed.path("previewToken").asText()).isNotEqualTo(token);
+            assertThat(applyPreview(replacement, refreshed).statusCode()).isEqualTo(200);
+            assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            JsonNode applied = body(admin("GET", OPERATIONS, null));
+            assertRejectedUpload(applyPreview(replacement, refreshed), 409, "CATALOG_CHANGED", applied);
+            assertApprovedToolStillWorks(client);
+        }
+    }
+
+    @Test
+    void rejectsIncompatibleResponseSchemasWithoutChangingTheCatalogOrTools() throws Exception {
+        JsonNode existing = approveDemo();
+        var original = json.readTree(ordersSpec());
+        List<String> invalid = new ArrayList<>();
+        var stringResponse = original.deepCopy();
+        responseMedia(stringResponse).putObject("schema").put("type", "string");
+        invalid.add(stringResponse.toString());
+        var missingSchema = original.deepCopy();
+        responseMedia(missingSchema).remove("schema");
+        invalid.add(missingSchema.toString());
+        var missingRequired = original.deepCopy();
+        ((ObjectNode) responseMedia(missingRequired).path("schema")).putArray("required").add("id").add("status");
+        invalid.add(missingRequired.toString());
+        var wrongType = original.deepCopy();
+        ((ObjectNode) responseMedia(wrongType).path("schema").path("properties").path("totalCents")).put("type", "number");
+        invalid.add(wrongType.toString());
+        var unknownProperty = original.deepCopy();
+        ((ObjectNode) responseMedia(unknownProperty).path("schema").path("properties")).putObject("unexpected").put("type", "string");
+        invalid.add(unknownProperty.toString());
+        var constrained = original.deepCopy();
+        ((ObjectNode) responseMedia(constrained).path("schema").path("properties").path("status")).putArray("enum").add("SHIPPED");
+        invalid.add(constrained.toString());
+
+        try (var client = connect()) {
+            var exposed = client.listTools().tools();
+            for (String document : invalid) {
+                assertRejectedUpload(admin("POST", PREVIEW, document), 422, "INVALID_OPENAPI", existing);
+                assertRejectedUpload(admin("POST", UPLOAD, document), 422, "INVALID_OPENAPI", existing);
+                assertThat(client.listTools().tools()).isEqualTo(exposed);
+            }
+            assertApprovedToolStillWorks(client);
+        }
+    }
+
+    private ObjectNode responseMedia(JsonNode document) {
+        return (ObjectNode) document.path("paths").path(OrderRoute.Kind.DETAILS.path()).path("get")
+                .path("responses").path("200").path("content").path("application/json");
     }
 
     @Test
@@ -441,13 +532,18 @@ class ApiBridgeIntegrationTest {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private HttpResponse<String> applyPreview(String document, String revision) throws Exception {
+    private HttpResponse<String> applyPreview(String document, JsonNode preview) throws Exception {
+        return applyWithHeaders(document, preview.path("catalogRevision").asText(), preview.path("previewToken").asText());
+    }
+
+    private HttpResponse<String> applyWithHeaders(String document, String revision, String token) throws Exception {
         var request = HttpRequest.newBuilder(URI.create(origin() + UPLOAD))
                 .timeout(Duration.ofSeconds(6))
                 .header("Authorization", "Bearer " + ADMIN)
                 .header("Content-Type", "application/json")
-                .header("X-APIBridge-Catalog-Revision", revision)
                 .POST(HttpRequest.BodyPublishers.ofString(document));
+        if (revision != null) request.header("X-APIBridge-Catalog-Revision", revision);
+        if (token != null) request.header("X-APIBridge-Preview-Token", token);
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 

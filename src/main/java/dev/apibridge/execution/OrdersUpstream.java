@@ -92,7 +92,7 @@ public class OrdersUpstream {
         }
 
         try {
-            if (json.readTree(body) instanceof ObjectNode object) {
+            if (json.readTree(body) instanceof ObjectNode object && kind.responseSchema().accepts(object)) {
                 return object;
             }
         } catch (IOException e) {

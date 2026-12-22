@@ -63,7 +63,7 @@ class OrdersUpstreamTest {
                 assertThat(exchange.getRequestURI().getRawPath()).isEqualTo("/orders/A-100");
                 assertThat(exchange.getRequestURI().getRawQuery()).isEqualTo("tag=QA%20%2B%20caf%C3%A9%20%26%20test%3D1");
                 assertThat(exchange.getRequestHeaders().getFirst("Authorization")).isEqualTo("Bearer test-fixture-token");
-                respond(exchange, 200, "application/json", "{\"id\":\"A-100\"}", false);
+                respond(exchange, 200, "application/json", "{\"id\":\"A-100\",\"status\":\"SHIPPED\",\"totalCents\":4999}", false);
             }
         });
         assertThat(upstream.fetch(OrderRoute.Kind.DETAILS, "A-100", "QA + café & test=1", REQUEST_ID).path("id").asText()).isEqualTo("A-100");
@@ -116,6 +116,33 @@ class OrdersUpstreamTest {
         assertFailure("wrong-type", INVALID_UPSTREAM_RESPONSE);
         assertFailure("fixed", RESPONSE_TOO_LARGE);
         assertFailure("chunked", RESPONSE_TOO_LARGE);
+    }
+
+    @Test
+    void validatesTheRouteSpecificResponseEnvelope() {
+        stub.createContext("/orders", exchange -> {
+            try (exchange) {
+                String payload = switch (exchange.getRequestURI().getPath()) {
+                    case "/orders/missing" -> "{\"id\":\"missing\",\"status\":\"SHIPPED\"}";
+                    case "/orders/wrong" -> "{\"id\":\"wrong\",\"status\":42,\"totalCents\":4999}";
+                    case "/orders/negative" -> "{\"id\":\"negative\",\"status\":\"SHIPPED\",\"totalCents\":-1}";
+                    case "/orders/decimal" -> "{\"id\":\"decimal\",\"status\":\"SHIPPED\",\"totalCents\":1.5}";
+                    case "/orders/extra" -> "{\"id\":\"extra\",\"status\":\"SHIPPED\",\"totalCents\":4999,\"unexpected\":true}";
+                    case "/orders/tag" -> "{\"id\":\"tag\",\"status\":\"SHIPPED\",\"totalCents\":4999,\"tag\":null}";
+                    case "/orders/A-100/status" -> "{\"id\":\"A-100\",\"status\":\"SHIPPED\",\"tag\":\"demo\"}";
+                    default -> "{\"id\":\"A-100\",\"status\":\"SHIPPED\",\"totalCents\":4999}";
+                };
+                respond(exchange, 200, "application/json", payload, false);
+            }
+        });
+        for (String id : new String[]{"missing", "wrong", "negative", "decimal", "extra", "tag"}) {
+            assertFailure(id, INVALID_UPSTREAM_RESPONSE);
+        }
+        assertThat(upstream.fetch(OrderRoute.Kind.STATUS, "A-100", "demo", REQUEST_ID).path("status").asText())
+                .isEqualTo("SHIPPED");
+        assertThatThrownBy(() -> upstream.fetch(OrderRoute.Kind.STATUS, "unexpected", null, REQUEST_ID))
+                .isInstanceOfSatisfying(OrdersUpstream.Failure.class, failure ->
+                        assertThat(failure.outcome()).isEqualTo(INVALID_UPSTREAM_RESPONSE));
     }
 
     @Test

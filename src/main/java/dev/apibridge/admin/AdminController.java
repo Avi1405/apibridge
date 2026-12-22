@@ -45,7 +45,8 @@ class AdminController {
     @PostMapping("/imports/openapi")
     OperationCatalog.Snapshot uploadOpenApi(HttpServletRequest request) throws IOException {
         validateOpenApiRequest(request);
-        return tools.upload(request.getInputStream(), request.getHeader("X-APIBridge-Catalog-Revision"));
+        return tools.upload(request.getInputStream(), request.getHeader("X-APIBridge-Catalog-Revision"),
+                request.getHeader("X-APIBridge-Preview-Token"));
     }
 
     @PostMapping("/imports/openapi/preview")

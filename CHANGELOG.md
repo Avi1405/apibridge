@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Preview a candidate OpenAPI import and its approval impact without modifying the active catalog or MCP registry. The developer console applies a reviewed import conditionally and rejects stale catalog revisions.
+- Bind a reviewed import to the exact uploaded bytes with a server-issued preview token. Require both preview headers for conditional imports and reject document substitution without changing existing approvals.
+- Validate the fixed route-specific OpenAPI response schemas and successful upstream payloads, and advertise the same closed output schemas to MCP clients.
 
 ## v0.1.0 · First MVP release
 

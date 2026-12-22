@@ -10,7 +10,7 @@ public enum InvocationOutcome {
     UPSTREAM_REJECTED("The Orders API rejected the request."),
     UPSTREAM_UNAVAILABLE("The Orders API could not be reached."),
     RESPONSE_TOO_LARGE("The Orders API response exceeds the size limit."),
-    INVALID_UPSTREAM_RESPONSE("The Orders API did not return a valid JSON object."),
+    INVALID_UPSTREAM_RESPONSE("The Orders API did not return the expected JSON response."),
     INTERNAL_ERROR("The tool call could not be completed.");
 
     private final String message;

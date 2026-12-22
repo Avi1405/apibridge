@@ -8,6 +8,7 @@ import java.util.Map;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 
@@ -66,6 +67,21 @@ class OrdersContractTest {
         assertThat(read(metadata).get("getOrder").route()).isEqualTo(read(fixture()).get("getOrder").route());
     }
 
+    @Test
+    void acceptsEquivalentResponseSchemasWithLegacyDefaultsAndReorderedRequiredFields() throws IOException {
+        var document = new ObjectMapper().readTree(fixture());
+        var details = (ObjectNode) document.path("paths").path("/orders/{orderId}").path("get")
+                .path("responses").path("200").path("content").path("application/json").path("schema");
+        details.remove("additionalProperties");
+        details.putArray("required").add("totalCents").add("id").add("status");
+        ((ObjectNode) details.path("properties").path("totalCents")).put("minimum", 0.0);
+        ((ObjectNode) details.path("properties").path("id")).put("description", "Untrusted metadata");
+        var status = (ObjectNode) document.path("paths").path("/orders/{orderId}/status").path("get")
+                .path("responses").path("200").path("content").path("application/json").path("schema");
+        status.put("additionalProperties", true);
+        assertThat(read(document.toString())).isEqualTo(read(fixture()));
+    }
+
     private String fixture() throws IOException {
         try (var in = new ClassPathResource("demo/orders.openapi.json").getInputStream()) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -73,6 +89,6 @@ class OrdersContractTest {
     }
 
     private Map<String, OrdersContract.Entry> read(String input) throws IOException {
-        return contract.read(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
+        return contract.read(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8))).entries();
     }
 }

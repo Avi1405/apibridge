@@ -2,14 +2,20 @@ package dev.apibridge.catalog;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.parameters.Parameter;
@@ -23,6 +29,7 @@ class OrdersContract {
     private static final int MAX_NESTING_DEPTH = 64;
     private static final Set<String> STRING_SCHEMA_FIELDS = Set.of(
             "type", "minLength", "maxLength", "pattern", "description", "title", "example");
+    private static final List<String> SCHEMA_METADATA = List.of("description", "title", "example");
 
     private final ObjectMapper json;
 
@@ -33,7 +40,7 @@ class OrdersContract {
                 .maxNestingDepth(MAX_NESTING_DEPTH).build());
     }
 
-    Map<String, Entry> read(InputStream input) throws IOException {
+    Candidate read(InputStream input) throws IOException {
         byte[] bytes = input.readNBytes(MAX_BYTES + 1);
         if (bytes.length > MAX_BYTES) {
             throw new Rejected(Reason.CONTRACT_TOO_LARGE, "The OpenAPI document exceeds the 65,536-byte size limit.");
@@ -74,15 +81,26 @@ class OrdersContract {
                 if (method != PathItem.HttpMethod.GET || !kind.path().equals(path)) {
                     throw new Rejected("Expected the configured Orders path and GET method for " + kind.operationId() + ".");
                 }
-                checkSchemaFields(tree.path("paths").path(path).path("get").path("parameters"));
+                JsonNode declaration = tree.path("paths").path(path).path("get");
+                checkSchemaFields(declaration.path("parameters"));
                 route = mapReadOperation(kind, item, operation);
+                checkResponseSchema(kind, declaration.path("responses").path("200").path("content")
+                        .path("application/json").path("schema"));
             }
             entries.put(id, new Entry(id, method.name(), path, route));
         }));
         if (entries.values().stream().noneMatch(entry -> entry.route() != null)) {
             throw new Rejected("Expected at least one configured Orders read operation.");
         }
-        return entries;
+        return new Candidate(entries, digest(bytes));
+    }
+
+    private static String digest(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
+        }
     }
 
     private static Rejected invalidJson() {
@@ -99,6 +117,57 @@ class OrdersContract {
                 }
             }
         }
+    }
+
+    private void checkResponseSchema(OrderRoute.Kind kind, JsonNode declaration) {
+        var expected = kind.responseSchema();
+        if (!(declaration instanceof ObjectNode schema)) {
+            throw incompatibleResponse();
+        }
+        ObjectNode normalized = schema.deepCopy();
+        normalized.remove(SCHEMA_METADATA);
+        JsonNode additional = normalized.get("additionalProperties");
+        if (additional != null && !additional.isBoolean()) {
+            throw incompatibleResponse();
+        }
+        // The fixed execution policy is closed even when older contracts omitted this keyword.
+        normalized.put("additionalProperties", false);
+
+        JsonNode required = normalized.path("required");
+        Set<String> names = new HashSet<>();
+        if (!required.isArray() || required.size() != expected.required().size()) {
+            throw incompatibleResponse();
+        }
+        for (JsonNode name : required) {
+            if (!name.isTextual() || !names.add(name.textValue())) {
+                throw incompatibleResponse();
+            }
+        }
+        if (!names.equals(Set.copyOf(expected.required()))) {
+            throw incompatibleResponse();
+        }
+        normalized.set("required", json.valueToTree(expected.required()));
+
+        if (!(normalized.path("properties") instanceof ObjectNode properties)) {
+            throw incompatibleResponse();
+        }
+        for (JsonNode property : properties) {
+            if (!(property instanceof ObjectNode field)) {
+                throw incompatibleResponse();
+            }
+            field.remove(SCHEMA_METADATA);
+            JsonNode minimum = field.get("minimum");
+            if (minimum != null && minimum.isNumber() && minimum.decimalValue().signum() == 0) {
+                field.put("minimum", 0);
+            }
+        }
+        if (!normalized.equals(json.valueToTree(expected.jsonSchema()))) {
+            throw incompatibleResponse();
+        }
+    }
+
+    private static Rejected incompatibleResponse() {
+        return new Rejected("Orders response schema disagrees with execution policy.");
     }
 
     private OrderRoute mapReadOperation(OrderRoute.Kind kind, PathItem item, Operation operation) {
@@ -146,6 +215,8 @@ class OrdersContract {
     }
 
     record Entry(String operationId, String method, String path, OrderRoute route) {}
+
+    record Candidate(Map<String, Entry> entries, String digest) {}
 
     enum Reason { INVALID_JSON, CONTRACT_TOO_LARGE, INVALID_OPENAPI }
 

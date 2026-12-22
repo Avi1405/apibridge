@@ -24,6 +24,7 @@
                 "schema": {
                   "type": "object",
                   "required": ["id", "status", "totalCents"],
+                  "additionalProperties": false,
                   "properties": {
                     "id": {"type": "string"},
                     "status": {"type": "string"},
@@ -60,6 +61,7 @@
                 "schema": {
                   "type": "object",
                   "required": ["id", "status"],
+                  "additionalProperties": false,
                   "properties": {
                     "id": {"type": "string"},
                     "status": {"type": "string"},
