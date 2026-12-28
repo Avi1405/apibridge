@@ -5,7 +5,7 @@ The v0.1.0 MVP proves a complete OpenAPI-to-MCP workflow using the synthetic Ord
 | Increment | Deliverable | Acceptance criteria | Status |
 | --- | --- | --- | --- |
 | 1 | Import preview and conditional apply | Operators see approval impact before applying a replacement. Invalid previews and stale revisions preserve the catalog, approvals, and discoverable MCP tools. | [Merged](https://github.com/Avi1405/apibridge/pull/4) · [CI passed](https://github.com/Avi1405/apibridge/actions/runs/50890899243) |
-| 2 | Source and operation identity | Model named, application-configured sources and source-scoped operations. Existing Orders management and MCP behavior remains compatible. Tests exercise identity collisions and source isolation. | Next |
+| 2 | Source and operation identity | Model named, application-configured sources and source-scoped operations. Existing Orders management and MCP behavior remains compatible. Tests exercise identity collisions and source isolation. | Implemented |
 | 3 | Second trusted API vertical slice | Add a synthetic Inventory read-only fixture, source-scoped imports and approvals, MCP discovery and invocation, and a dashboard source selector. An uploaded document cannot select an unconfigured upstream. | Planned |
 | 4 | Durable catalog and approvals | Persist local catalog and approval state using a minimal embedded database. Restore only currently eligible operations after restart. Test replacement transactions, restart recovery, and revoked approvals. | Planned |
 | 5 | Operator audit and operational visibility | Record catalog imports and approval changes with safe metadata. Add readiness and useful aggregate metrics, with bounded audit retrieval and no token or payload logging. | Planned |

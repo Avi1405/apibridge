@@ -42,7 +42,8 @@ import static org.mockito.Mockito.verify;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "apibridge.admin-token=" + ApiBridgeIntegrationTest.ADMIN,
-        "apibridge.tool-token=" + ApiBridgeIntegrationTest.TOOL
+        "apibridge.tool-token=" + ApiBridgeIntegrationTest.TOOL,
+        "apibridge.additional-orders-sources=orders-sandbox"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ApiBridgeIntegrationTest {
@@ -170,12 +171,16 @@ class ApiBridgeIntegrationTest {
         assertThat(parsed.getMessages()).isEmpty();
         assertThat(parsed.getOpenAPI().getPaths()).containsOnlyKeys(
                 OPERATIONS, OPERATIONS + "/{operationId}/approval", "/api/v1/imports/demo", UPLOAD, PREVIEW,
-                "/api/v1/audit", "/api/v1/metrics");
+                "/api/v1/audit", "/api/v1/metrics", "/api/v1/sources");
         assertThat(parsed.getOpenAPI().getPaths().get(UPLOAD).getPost().getResponses())
                 .containsKeys("200", "400", "401", "403", "409", "413", "415", "422", "500");
         assertThat(parsed.getOpenAPI().getPaths().get(UPLOAD).getPost().getParameters())
                 .extracting(parameter -> parameter.getName())
-                .containsExactlyInAnyOrder("X-APIBridge-Catalog-Revision", "X-APIBridge-Preview-Token");
+                .containsExactlyInAnyOrder("X-APIBridge-Catalog-Revision", "X-APIBridge-Preview-Token",
+                        "sourceId");
+        var sourceParameter = parsed.getOpenAPI().getComponents().getParameters().get("SourceId");
+        assertThat(sourceParameter.getName()).isEqualTo("sourceId");
+        assertThat(sourceParameter.getSchema().getDefault()).isEqualTo("orders");
         assertThat(parsed.getOpenAPI().getPaths().get(PREVIEW).getPost().getResponses())
                 .containsKeys("200", "400", "401", "403", "413", "415", "422", "500");
         assertThat(parsed.getOpenAPI().getComponents().getSchemas().get("ImportPreview").getRequired())
@@ -293,6 +298,71 @@ class ApiBridgeIntegrationTest {
             assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
             assertApprovedToolStillWorks(mcp);
         }
+    }
+
+    @Test
+    void sameOperationIdHasIndependentApprovalsAndToolNamesPerConfiguredSource() throws Exception {
+        String sourcesPath = "/api/v1/sources";
+        String sandbox = "?sourceId=orders-sandbox";
+        String sandboxTool = "orders-sandbox_getOrder";
+        String approval = """
+                {"approved":true}
+                """;
+        assertThat(send("GET", sourcesPath, TOOL, null, null).statusCode()).isEqualTo(401);
+        assertThat(body(admin("GET", sourcesPath, null)).path("sourceIds"))
+                .isEqualTo(json.readTree("[\"orders\",\"orders-sandbox\"]"));
+        var unknown = admin("GET", OPERATIONS + "?sourceId=unconfigured", null);
+        assertThat(unknown.statusCode()).isEqualTo(404);
+        assertThat(body(unknown).path("code").asText()).isEqualTo("SOURCE_NOT_FOUND");
+
+        JsonNode defaultCatalog = approveDemo();
+        assertThat(body(admin("GET", OPERATIONS + "?sourceId=orders", null))).isEqualTo(defaultCatalog);
+        assertThat(body(admin("GET", OPERATIONS + sandbox, null)).path("imported").asBoolean()).isFalse();
+        assertThat(admin("POST", "/api/v1/imports/demo" + sandbox, null).statusCode()).isEqualTo(200);
+        assertThat(body(admin("GET", OPERATIONS + sandbox, null)).path("operations"))
+                .noneSatisfy(operation -> assertThat(operation.path("approved").asBoolean()).isTrue());
+
+        try (var mcp = connect()) {
+            assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertThat(body(admin("PUT", APPROVAL + sandbox, approval)).path("toolName").asText())
+                    .isEqualTo(sandboxTool);
+            assertThat(mcp.listTools().tools()).extracting(Tool::name)
+                    .containsExactlyInAnyOrder(TOOL_NAME, sandboxTool);
+            assertThat(mcp.callTool(call(sandboxTool, Map.of("orderId", "A-100"))).isError()).isFalse();
+            assertThat(body(admin("GET", "/api/v1/audit", null)).path("events").get(0).path("tool").asText())
+                    .isEqualTo(sandboxTool);
+
+            var replacement = json.readTree(ordersSpec());
+            ((ObjectNode) replacement.path("paths")).remove(OrderRoute.Kind.DETAILS.path());
+            assertThat(admin("POST", UPLOAD + sandbox, replacement.toString()).statusCode()).isEqualTo(200);
+            assertThat(body(admin("GET", OPERATIONS, null))).isEqualTo(defaultCatalog);
+            assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertThatThrownBy(() -> mcp.callTool(call(sandboxTool, Map.of("orderId", "A-100"))))
+                    .isInstanceOf(McpError.class);
+            assertApprovedToolStillWorks(mcp);
+        }
+    }
+
+    @Test
+    void previewCannotCrossSourcesAndOtherSourceChangesDoNotInvalidateIt() throws Exception {
+        String sandbox = "?sourceId=orders-sandbox";
+        String document = ordersSpec();
+        JsonNode original = body(admin("POST", PREVIEW + sandbox, document));
+        String revision = original.path("catalogRevision").asText();
+        String token = original.path("previewToken").asText();
+        assertThat(revision).isNotBlank();
+        assertThat(token).matches("[a-f0-9]{64}");
+
+        JsonNode defaultCatalog = approveDemo();
+        assertRejectedUpload(applyWithHeaders(document, revision, token), 409, "CATALOG_CHANGED", defaultCatalog);
+        var currentDefault = body(admin("POST", PREVIEW, document));
+        assertRejectedUpload(applyWithHeaders(document, currentDefault.path("catalogRevision").asText(), token),
+                409, "PREVIEW_MISMATCH", defaultCatalog);
+
+        var applied = applyWithHeaders(UPLOAD + sandbox, document, revision, token);
+        assertThat(applied.statusCode()).isEqualTo(200);
+        assertThat(body(applied).path("operations")).isEqualTo(original.path("operations"));
+        assertThat(body(admin("GET", OPERATIONS, null))).isEqualTo(defaultCatalog);
     }
 
     @Test
@@ -537,7 +607,12 @@ class ApiBridgeIntegrationTest {
     }
 
     private HttpResponse<String> applyWithHeaders(String document, String revision, String token) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create(origin() + UPLOAD))
+        return applyWithHeaders(UPLOAD, document, revision, token);
+    }
+
+    private HttpResponse<String> applyWithHeaders(String path, String document, String revision, String token)
+            throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(origin() + path))
                 .timeout(Duration.ofSeconds(6))
                 .header("Authorization", "Bearer " + ADMIN)
                 .header("Content-Type", "application/json")

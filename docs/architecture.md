@@ -58,6 +58,27 @@ flowchart LR
 The Spring Boot application is one process with a management controller and an MCP SDK servlet. Upload validation builds a candidate catalog before acquiring the catalog lock. Preview uses the same parser and computes projected approvals and revocations against the catalog under that lock. It returns the catalog revision and an HMAC-SHA256 token over that revision and the SHA-256 digest of the exact uploaded bytes. The key is generated at process startup, and no candidate documents or preview sessions are retained. Catalog imports and effective approval changes advance the opaque revision. Conditional replacement checks both values within the synchronized state change, so neither stale state nor a substituted document can change approvals. An equivalent executable route retains its approval and registered tool. An omitted route loses both, so a later import requires a fresh approval. Tool invocations check approval immediately before starting the upstream call. Revocation prevents new calls. A call admitted before revocation may finish. The fixture listens on a different ephemeral loopback port and runs in the same JVM for a one-command demo.
 
 
+## Source and operation identity
+
+The application always configures the `orders` source. For local testing it can configure
+up to seven additional names for the same trusted Orders fixture through
+`APIBRIDGE_ADDITIONAL_ORDERS_SOURCES` (for example, `orders-sandbox`). Source IDs are
+unique lowercase identifiers. Each name has a separate catalog, approvals, and preview
+revision. The source ID and OpenAPI operation ID together identify an operation. MCP
+tool names encode that pair as `<sourceId>_<operationId>`. Source IDs exclude underscores,
+so namespace boundaries are unambiguous. The default tools retain their existing names.
+
+Operators can discover the configured IDs at `GET /api/v1/sources` and pass
+`?sourceId=orders-sandbox` to the import, preview, operations, and approval endpoints.
+Omitting the parameter selects `orders` and preserves existing response shapes and the
+dashboard workflow. MCP clients discover the approved tools across configured sources.
+A tool checks the catalog of the source that registered it before invoking the upstream.
+
+These namespaces isolate catalog and approval state. They share the Orders fixture,
+operator and client authentication, client quotas, metrics, and audit feed. An uploaded
+contract cannot add a source or choose an origin. The Inventory adapter and dashboard
+source selector are planned for the next increment.
+
 ## Discovery and invocation sequence
 
 The operator imports the contract and approves the operation through the management API. The MCP caller then discovers the tools and invokes one with its own bearer token. Rejection paths terminate before the upstream call.

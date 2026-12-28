@@ -21,19 +21,23 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.apibridge.admin.ApiProblem;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Service;
 
-@Service
 public class OperationCatalog {
     private static final String PREVIEW_MAC = "HmacSHA256";
+    private final String sourceId;
     private final OrdersContract contract;
     private final SecretKeySpec previewKey = newPreviewKey();
     private Map<String, OrdersContract.Entry> entries = Map.of();
     private final Map<String, OrderRoute> approved = new HashMap<>();
     private UUID revision = UUID.randomUUID();
 
-    OperationCatalog(OrdersContract contract) {
+    OperationCatalog(String sourceId, OrdersContract contract) {
+        this.sourceId = sourceId;
         this.contract = contract;
+    }
+
+    public String toolName(OrderRoute route) {
+        return sourceId + "_" + route.kind().operationId();
     }
 
     public synchronized Snapshot importDemo() throws IOException {
@@ -154,7 +158,7 @@ public class OperationCatalog {
     private OperationView view(OrdersContract.Entry entry) {
         OrderRoute route = entry.route();
         return new OperationView(entry.operationId(), entry.method(), entry.path(),
-                route != null, route != null && isApproved(route), route == null ? null : route.toolName());
+                route != null, route != null && isApproved(route), route == null ? null : toolName(route));
     }
 
     public record Snapshot(boolean imported, List<OperationView> operations) {}
