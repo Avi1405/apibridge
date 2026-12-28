@@ -28,13 +28,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class OrdersToolServer {
     public static final String PATH = "/mcp";
-    private final OperationCatalog catalog;
     private final OrderExecution execution;
     private final HttpServletStatelessServerTransport transport;
     private final McpStatelessSyncServer server;
 
-    OrdersToolServer(OperationCatalog catalog, OrderExecution execution, ObjectMapper json) {
-        this.catalog = catalog;
+    OrdersToolServer(OrderExecution execution, ObjectMapper json) {
         this.execution = execution;
         var mapper = new JacksonMcpJsonMapper(json);
         transport = HttpServletStatelessServerTransport.builder()
@@ -58,34 +56,35 @@ public class OrdersToolServer {
         return registration;
     }
 
-    public OperationCatalog.OperationView setApproval(String operationId, boolean approved) {
-        return catalog.setApproval(operationId, approved, this::expose);
+    public OperationCatalog.OperationView setApproval(OperationCatalog catalog, String operationId, boolean approved) {
+        return catalog.setApproval(operationId, approved, (route, enabled) -> expose(catalog, route, enabled));
     }
 
-    public OperationCatalog.Snapshot upload(InputStream input, String expectedRevision, String previewToken) throws IOException {
-        return catalog.upload(input, expectedRevision, previewToken, route -> server.removeTool(route.toolName()));
+    public OperationCatalog.Snapshot upload(OperationCatalog catalog, InputStream input, String expectedRevision, String previewToken)
+            throws IOException {
+        return catalog.upload(input, expectedRevision, previewToken, route -> server.removeTool(catalog.toolName(route)));
     }
 
-    private void expose(OrderRoute route, boolean enabled) {
+    private void expose(OperationCatalog catalog, OrderRoute route, boolean enabled) {
         if (!enabled) {
-            server.removeTool(route.toolName());
+            server.removeTool(catalog.toolName(route));
             return;
         }
 
         var schema = new JsonSchema("object", Map.of("orderId", route.orderId().jsonSchema(), "tag",
                 route.tag().jsonSchema()), List.of("orderId"), false, null, null);
         var tool = Tool.builder()
-                .name(route.toolName())
+                .name(catalog.toolName(route))
                 .description(route.kind().description() + " The optional tag is echoed by the Orders API.")
                 .inputSchema(schema)
                 .outputSchema(route.kind().responseSchema().jsonSchema())
                 .build();
         server.addTool(new SyncToolSpecification(tool,
-                (context, request) -> call(route, request.arguments(), (McpRequest) context.get(McpRequest.ATTRIBUTE))));
+                (context, request) -> call(catalog, route, request.arguments(), (McpRequest) context.get(McpRequest.ATTRIBUTE))));
     }
 
-    private CallToolResult call(OrderRoute route, Map<String, Object> arguments, McpRequest request) {
-        var result = execution.invoke(route, arguments, request);
+    private CallToolResult call(OperationCatalog catalog, OrderRoute route, Map<String, Object> arguments, McpRequest request) {
+        var result = execution.invoke(catalog, route, arguments, request);
         var response = CallToolResult.builder().meta(Map.of(McpRequest.RESULT_KEY, request.requestId().toString()));
         if (result.outcome() == InvocationOutcome.SUCCESS) {
             return response

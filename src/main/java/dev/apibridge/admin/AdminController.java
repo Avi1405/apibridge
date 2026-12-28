@@ -6,6 +6,7 @@ import java.util.List;
 import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.apibridge.catalog.OperationCatalog;
+import dev.apibridge.catalog.SourceCatalogs;
 import dev.apibridge.execution.BridgeMetrics;
 import dev.apibridge.execution.InvocationAudit;
 import dev.apibridge.mcp.OrdersToolServer;
@@ -17,40 +18,50 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1")
 class AdminController {
     private static final int MAX_APPROVAL_BYTES = 1024;
-    private final OperationCatalog catalog;
+    private final SourceCatalogs sources;
     private final OrdersToolServer tools;
     private final InvocationAudit audit;
     private final ObjectMapper json;
     private final BridgeMetrics metrics;
 
-    AdminController(OperationCatalog catalog, OrdersToolServer tools, InvocationAudit audit, ObjectMapper json, BridgeMetrics metrics) {
-        this.catalog = catalog;
+    AdminController(SourceCatalogs sources, OrdersToolServer tools, InvocationAudit audit, ObjectMapper json, BridgeMetrics metrics) {
+        this.sources = sources;
         this.tools = tools;
         this.audit = audit;
         this.json = json;
         this.metrics = metrics;
     }
 
+    @GetMapping("/sources")
+    SourceSnapshot listSources() {
+        return new SourceSnapshot(sources.ids());
+    }
+
     @PostMapping("/imports/demo")
-    OperationCatalog.Snapshot importDemo() throws IOException {
-        return catalog.importDemo();
+    OperationCatalog.Snapshot importDemo(@RequestParam(name = "sourceId", required = false) String sourceId) throws IOException {
+        return sources.resolve(sourceId).importDemo();
     }
 
     @PostMapping("/imports/openapi")
-    OperationCatalog.Snapshot uploadOpenApi(HttpServletRequest request) throws IOException {
+    OperationCatalog.Snapshot uploadOpenApi(@RequestParam(name = "sourceId", required = false) String sourceId,
+                                            HttpServletRequest request) throws IOException {
+        var catalog = sources.resolve(sourceId);
         validateOpenApiRequest(request);
-        return tools.upload(request.getInputStream(), request.getHeader("X-APIBridge-Catalog-Revision"),
+        return tools.upload(catalog, request.getInputStream(), request.getHeader("X-APIBridge-Catalog-Revision"),
                 request.getHeader("X-APIBridge-Preview-Token"));
     }
 
     @PostMapping("/imports/openapi/preview")
-    OperationCatalog.Preview previewOpenApi(HttpServletRequest request) throws IOException {
+    OperationCatalog.Preview previewOpenApi(@RequestParam(name = "sourceId", required = false) String sourceId,
+                                            HttpServletRequest request) throws IOException {
+        var catalog = sources.resolve(sourceId);
         validateOpenApiRequest(request);
         return catalog.preview(request.getInputStream());
     }
@@ -64,13 +75,15 @@ class AdminController {
     }
 
     @GetMapping("/operations")
-    OperationCatalog.Snapshot listOperations() {
-        return catalog.snapshot();
+    OperationCatalog.Snapshot listOperations(@RequestParam(name = "sourceId", required = false) String sourceId) {
+        return sources.resolve(sourceId).snapshot();
     }
 
     @PutMapping("/operations/{operationId}/approval")
-    OperationCatalog.OperationView setApproval(@PathVariable String operationId, HttpServletRequest request)
-            throws IOException {
+    OperationCatalog.OperationView setApproval(@PathVariable String operationId,
+                                               @RequestParam(name = "sourceId", required = false) String sourceId,
+                                               HttpServletRequest request) throws IOException {
+        var catalog = sources.resolve(sourceId);
         if (!isJson(request.getContentType())) {
             throw new ApiProblem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
                     "Send a JSON approval object with Content-Type application/json.");
@@ -83,7 +96,7 @@ class AdminController {
             var approval = json.readTree(body);
             if (approval != null && approval.isObject() && approval.size() == 1
                     && approval.path("approved").isBoolean()) {
-                return tools.setApproval(operationId, approval.get("approved").booleanValue());
+                return tools.setApproval(catalog, operationId, approval.get("approved").booleanValue());
             }
         } catch (JacksonException e) {
             throw invalidApproval();
@@ -115,6 +128,8 @@ class AdminController {
             return false;
         }
     }
+
+    record SourceSnapshot(List<String> sourceIds) {}
 
     record AuditSnapshot(List<InvocationAudit.Event> events) {}
 }

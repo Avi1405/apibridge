@@ -2,21 +2,42 @@ openapi: 3.0.3
 info:
   title: APIBridge Management API
   version: 0.1.0
-  description: Import Orders OpenAPI contracts, manage approvals, and inspect invocation outcomes.
+  description: Import OpenAPI contracts into configured sources, manage approvals, and inspect invocation outcomes.
 servers:
   - url: http://127.0.0.1:8080
 security:
   - AdminBearer: []
 paths:
+  /api/v1/sources:
+    get:
+      operationId: listSources
+      summary: List source IDs configured by the application.
+      responses:
+        '200':
+          description: Configured source IDs, including the default Orders source
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sourceIds]
+                properties:
+                  sourceIds:
+                    type: array
+                    items: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Problem'}
   /api/v1/imports/demo:
     post:
       operationId: importDemo
       summary: Import the bundled Orders contract into an empty catalog.
-      description: If a catalog already exists, return it with its current approvals.
+      description: If the selected source already has a catalog, return it with its current approvals.
+      parameters:
+        - $ref: '#/components/parameters/SourceId'
       responses:
         '200': {$ref: '#/components/responses/Catalog'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
         '500': {$ref: '#/components/responses/Problem'}
   /api/v1/imports/openapi:
     post:
@@ -35,6 +56,7 @@ paths:
         approvals; the server-issued token binds the reviewed document to that revision.
         Omitting both headers performs a direct import without preview.
       parameters:
+        - $ref: '#/components/parameters/SourceId'
         - name: X-APIBridge-Catalog-Revision
           in: header
           required: false
@@ -55,6 +77,7 @@ paths:
               schema: {$ref: '#/components/schemas/Problem'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
         '409':
           description: Catalog or approvals changed since preview (CATALOG_CHANGED), or the token does not match the document and revision (PREVIEW_MISMATCH)
           content:
@@ -74,7 +97,10 @@ paths:
         that would be revoked, the current opaque catalog revision, and a token binding the
         exact document bytes to that revision. Preview does not change the catalog, approvals,
         or MCP tool registry. Supply the exact document and both preview headers to apply the
-        reviewed replacement. Tokens become invalid after catalog or approval changes or restart.
+        reviewed replacement in the same source. Tokens become invalid after that source's
+        catalog or approval changes or after a restart.
+      parameters:
+        - $ref: '#/components/parameters/SourceId'
       requestBody: {$ref: '#/components/requestBodies/OpenApiUpload'}
       responses:
         '200':
@@ -85,6 +111,7 @@ paths:
         '400': {$ref: '#/components/responses/InvalidJson'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
         '413': {$ref: '#/components/responses/ContractTooLarge'}
         '415': {$ref: '#/components/responses/UnsupportedUploadType'}
         '422': {$ref: '#/components/responses/InvalidOpenApi'}
@@ -92,16 +119,20 @@ paths:
   /api/v1/operations:
     get:
       operationId: listOperations
-      summary: List imported operations and their approval state.
+      summary: List imported operations and their approval state within the selected source.
+      parameters:
+        - $ref: '#/components/parameters/SourceId'
       responses:
         '200': {$ref: '#/components/responses/Catalog'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
   /api/v1/operations/{operationId}/approval:
     put:
       operationId: setApproval
       summary: Approve or revoke an eligible operation.
       parameters:
+        - $ref: '#/components/parameters/SourceId'
         - name: operationId
           in: path
           required: true
@@ -162,6 +193,17 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Problem'}
 components:
+  parameters:
+    SourceId:
+      name: sourceId
+      in: query
+      description: |
+        Configured source ID. If omitted, the request uses orders. An unknown ID returns
+        SOURCE_NOT_FOUND. Each source has its own catalog, approvals, and preview revision.
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9-]{0,31}$'
+        default: orders
   requestBodies:
     OpenApiUpload:
       required: true

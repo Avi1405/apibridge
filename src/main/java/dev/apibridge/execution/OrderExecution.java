@@ -23,23 +23,21 @@ public class OrderExecution {
     private static final Pattern ORDER_ID = Pattern.compile(OrderRoute.ORDER_ID_PATTERN);
     private static final Pattern NON_PRINTING = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}]");
 
-    private final OperationCatalog catalog;
     private final OrdersUpstream upstream;
     private final InvocationAudit audit;
     private final BridgeMetrics metrics;
 
-    OrderExecution(OperationCatalog catalog, OrdersUpstream upstream, InvocationAudit audit, BridgeMetrics metrics) {
-        this.catalog = catalog;
+    OrderExecution(OrdersUpstream upstream, InvocationAudit audit, BridgeMetrics metrics) {
         this.upstream = upstream;
         this.audit = audit;
         this.metrics = metrics;
     }
 
-    public Result invoke(OrderRoute route, Map<String, Object> arguments, McpRequest request) {
+    public Result invoke(OperationCatalog catalog, OrderRoute route, Map<String, Object> arguments, McpRequest request) {
         long start = System.nanoTime();
         Result result;
         try {
-            result = execute(route, arguments, request);
+            result = execute(catalog, route, arguments, request);
         } catch (OrdersUpstream.Failure e) {
             result = failed(e.outcome());
         } catch (RuntimeException e) {
@@ -48,12 +46,12 @@ public class OrderExecution {
         }
         long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         audit.record(new InvocationAudit.Event(request.requestId(), Instant.now(), request.clientId(),
-                route.toolName(), result.outcome(), durationMs));
+                catalog.toolName(route), result.outcome(), durationMs));
         metrics.record(result.outcome(), durationMs);
         return result;
     }
 
-    private Result execute(OrderRoute route, Map<String, Object> arguments, McpRequest request) {
+    private Result execute(OperationCatalog catalog, OrderRoute route, Map<String, Object> arguments, McpRequest request) {
         if (arguments == null || !ARGUMENT_NAMES.containsAll(arguments.keySet())
                 || !(arguments.get("orderId") instanceof String orderId) || !ORDER_ID.matcher(orderId).matches()) {
             return failed(INVALID_ARGUMENTS);

@@ -10,10 +10,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 public record OrderRoute(Kind kind, ParameterSchema orderId, ParameterSchema tag) {
     public static final String ORDER_ID_PATTERN = "^[A-Za-z0-9_-]{1,32}$";
 
-    public String toolName() {
-        return "orders_" + kind.operationId();
-    }
-
     public enum Kind {
         DETAILS("getOrder", "/orders/{orderId}", "Retrieve a synthetic order by ID.", ResponseSchema.DETAILS),
         STATUS("getOrderStatus", "/orders/{orderId}/status", "Retrieve the status of a synthetic order by ID.", ResponseSchema.STATUS);
