@@ -9,7 +9,7 @@ import dev.apibridge.catalog.OperationCatalog;
 import dev.apibridge.catalog.SourceCatalogs;
 import dev.apibridge.execution.BridgeMetrics;
 import dev.apibridge.execution.InvocationAudit;
-import dev.apibridge.mcp.OrdersToolServer;
+import dev.apibridge.mcp.BridgeToolServer;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -26,12 +26,12 @@ import org.springframework.web.bind.annotation.RestController;
 class AdminController {
     private static final int MAX_APPROVAL_BYTES = 1024;
     private final SourceCatalogs sources;
-    private final OrdersToolServer tools;
+    private final BridgeToolServer tools;
     private final InvocationAudit audit;
     private final ObjectMapper json;
     private final BridgeMetrics metrics;
 
-    AdminController(SourceCatalogs sources, OrdersToolServer tools, InvocationAudit audit, ObjectMapper json, BridgeMetrics metrics) {
+    AdminController(SourceCatalogs sources, BridgeToolServer tools, InvocationAudit audit, ObjectMapper json, BridgeMetrics metrics) {
         this.sources = sources;
         this.tools = tools;
         this.audit = audit;

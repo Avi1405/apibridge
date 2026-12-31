@@ -5,6 +5,7 @@ const MAX_OPENAPI_BYTES = 64 * 1024;
 const access = byId("access-status");
 const accessFeedback = byId("access-feedback");
 const tokenInput = byId("admin-token");
+const sourceSelect = byId("source-id");
 const importButton = byId("import-demo");
 const uploadFile = byId("openapi-file");
 const uploadButton = byId("upload-openapi");
@@ -16,6 +17,8 @@ const disconnectButton = byId("disconnect");
 const endpoint = byId("mcp-url");
 endpoint.value = new URL("/mcp", location.origin).href;
 
+const DEFAULT_SOURCE = "orders";
+let sourceId = DEFAULT_SOURCE;
 let operatorToken = "";
 let busy = false;
 let catalog = { imported: false, operations: [] };
@@ -34,6 +37,20 @@ async function request(path, options = {}) {
     return body;
 }
 
+function sourceLabel(id = sourceId) {
+    if (id === DEFAULT_SOURCE) return "Orders";
+    if (id === "inventory") return "Inventory";
+    return id;
+}
+
+function sourceRequest(path, options = {}, id = sourceId) {
+    return request(path + "?sourceId=" + encodeURIComponent(id), options);
+}
+
+function setSources(ids) {
+    sourceSelect.replaceChildren(...ids.map(id => new Option(sourceLabel(id), id)));
+}
+
 function message(text, error = false, feedback = accessFeedback) {
     feedback.textContent = text;
     feedback.dataset.error = String(error);
@@ -41,6 +58,8 @@ function message(text, error = false, feedback = accessFeedback) {
 
 function disconnect() {
     operatorToken = "";
+    sourceId = DEFAULT_SOURCE;
+    setSources([DEFAULT_SOURCE]);
     catalog = { imported: false, operations: [] };
     audit = [];
     preview = null;
@@ -80,8 +99,11 @@ function render() {
     disconnectButton.hidden = !connected;
     disconnectButton.disabled = busy;
     connectButton.disabled = busy;
+    sourceSelect.disabled = !connected || busy;
+    sourceSelect.value = sourceId;
+    byId("catalog-label").textContent = sourceLabel() + " OpenAPI catalog";
     importButton.disabled = !connected || busy || catalog.imported;
-    importButton.textContent = catalog.imported ? "Orders imported" : "Import Orders";
+    importButton.textContent = catalog.imported ? sourceLabel() + " imported" : "Import " + sourceLabel();
     uploadFile.disabled = !connected || busy;
     uploadButton.disabled = !connected || busy;
     applyButton.disabled = !connected || busy || !preview;
@@ -100,7 +122,7 @@ function render() {
     }
 
     const rows = showRows("operations", catalog.operations.length > 0, connected
-        ? "Import the demo or upload an Orders contract to load operations."
+        ? "Import the demo or upload a compatible contract for " + sourceLabel() + "."
         : "Connect as an operator to view operations.");
     for (const operation of catalog.operations) {
         const row = rows.insertRow();
@@ -122,7 +144,7 @@ function render() {
             button.textContent = operation.approved ? "Revoke" : "Approve";
             button.setAttribute("aria-label", button.textContent + " " + operation.operationId);
             button.addEventListener("click", () => run(async () => {
-                const updated = await request("/operations/" + encodeURIComponent(operation.operationId) + "/approval", {
+                const updated = await sourceRequest("/operations/" + encodeURIComponent(operation.operationId) + "/approval", {
                     method: "PUT",
                     body: JSON.stringify({ approved: !operation.approved })
                 });
@@ -156,6 +178,7 @@ async function run(action, feedback = accessFeedback) {
     busy = true;
     // Keep the login form available until credentials have been verified.
     connectButton.disabled = true;
+    sourceSelect.disabled = true;
     importButton.disabled = true;
     uploadFile.disabled = true;
     uploadButton.disabled = true;
@@ -174,7 +197,7 @@ async function run(action, feedback = accessFeedback) {
 }
 
 async function load() {
-    const [nextCatalog, nextAudit] = await Promise.all([request("/operations"), request("/audit")]);
+    const [nextCatalog, nextAudit] = await Promise.all([sourceRequest("/operations"), request("/audit")]);
     catalog = nextCatalog;
     audit = nextAudit.events;
 }
@@ -184,7 +207,9 @@ byId("connect-form").addEventListener("submit", event => {
     run(async () => {
         operatorToken = tokenInput.value.trim();
         try {
+            const { sourceIds } = await request("/sources");
             await load();
+            setSources(sourceIds);
             tokenInput.value = "";
             message("Operator authenticated.");
         } catch (error) {
@@ -200,11 +225,22 @@ disconnectButton.addEventListener("click", () => {
     message("");
     tokenInput.focus();
 });
+sourceSelect.addEventListener("change", () => {
+    const selected = sourceSelect.value;
+    run(async () => {
+        const nextCatalog = await sourceRequest("/operations", {}, selected);
+        sourceId = selected;
+        catalog = nextCatalog;
+        preview = null;
+        uploadFile.value = "";
+        message("", false, uploadFeedback);
+    });
+});
 importButton.addEventListener("click", () => run(async () => {
-    catalog = await request("/imports/demo", { method: "POST" });
+    catalog = await sourceRequest("/imports/demo", { method: "POST" });
     preview = null;
     message("", false, uploadFeedback);
-    message("Orders contract imported.");
+    message(sourceLabel() + " contract imported.");
 }));
 uploadFile.addEventListener("change", () => {
     preview = null;
@@ -218,7 +254,7 @@ byId("upload-form").addEventListener("submit", event => {
     run(async () => {
         preview = null;
         if (file.size > MAX_OPENAPI_BYTES) throw new Error("Choose a JSON file of 64 KiB or less.");
-        const result = await request("/imports/openapi/preview", { method: "POST", body: file });
+        const result = await sourceRequest("/imports/openapi/preview", { method: "POST", body: file });
         preview = { file, result };
         message("Preview ready. Review the approval changes and apply the import.", false, uploadFeedback);
     }, uploadFeedback);
@@ -228,7 +264,7 @@ applyButton.addEventListener("click", () => {
     run(async () => {
         const reviewed = preview;
         preview = null;
-        catalog = await request("/imports/openapi", {
+        catalog = await sourceRequest("/imports/openapi", {
             method: "POST",
             headers: {
                 "X-APIBridge-Catalog-Revision": reviewed.result.catalogRevision,
@@ -237,7 +273,7 @@ applyButton.addEventListener("click", () => {
             body: reviewed.file
         });
         uploadFile.value = "";
-        message("Orders contract uploaded.", false, uploadFeedback);
+        message(sourceLabel() + " contract uploaded.", false, uploadFeedback);
     }, uploadFeedback);
 });
 refreshButton.addEventListener("click", () => run(load));

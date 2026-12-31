@@ -15,7 +15,7 @@ import java.util.Map;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import dev.apibridge.catalog.OrderRoute;
+import dev.apibridge.catalog.FixtureRoute;
 import dev.apibridge.mcp.McpRequest;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -63,7 +63,7 @@ class ApiBridgeIntegrationTest {
     ObjectMapper json;
 
     @MockitoSpyBean
-    OrdersUpstream upstream;
+    FixtureUpstream upstream;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -162,7 +162,7 @@ class ApiBridgeIntegrationTest {
         assertThat(page.statusCode()).isEqualTo(200);
         assertThat(page.headers().firstValue("Content-Security-Policy")).hasValueSatisfying(value ->
                 assertThat(value).contains("frame-ancestors 'none'"));
-        assertThat(page.body()).contains("Developer console").doesNotContain(ADMIN, TOOL);
+        assertThat(page.body()).contains("Developer console", "source-id").doesNotContain(ADMIN, TOOL);
         assertThat(send("GET", "/dashboard.js", null, null, null).statusCode()).isEqualTo(200);
 
         var spec = send("GET", "/openapi.yaml", null, null, null);
@@ -310,7 +310,7 @@ class ApiBridgeIntegrationTest {
                 """;
         assertThat(send("GET", sourcesPath, TOOL, null, null).statusCode()).isEqualTo(401);
         assertThat(body(admin("GET", sourcesPath, null)).path("sourceIds"))
-                .isEqualTo(json.readTree("[\"orders\",\"orders-sandbox\"]"));
+                .isEqualTo(json.readTree("[\"orders\",\"inventory\",\"orders-sandbox\"]"));
         var unknown = admin("GET", OPERATIONS + "?sourceId=unconfigured", null);
         assertThat(unknown.statusCode()).isEqualTo(404);
         assertThat(body(unknown).path("code").asText()).isEqualTo("SOURCE_NOT_FOUND");
@@ -333,7 +333,7 @@ class ApiBridgeIntegrationTest {
                     .isEqualTo(sandboxTool);
 
             var replacement = json.readTree(ordersSpec());
-            ((ObjectNode) replacement.path("paths")).remove(OrderRoute.Kind.DETAILS.path());
+            ((ObjectNode) replacement.path("paths")).remove(FixtureRoute.Kind.DETAILS.path());
             assertThat(admin("POST", UPLOAD + sandbox, replacement.toString()).statusCode()).isEqualTo(200);
             assertThat(body(admin("GET", OPERATIONS, null))).isEqualTo(defaultCatalog);
             assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
@@ -366,6 +366,73 @@ class ApiBridgeIntegrationTest {
     }
 
     @Test
+    void importsApprovesAndInvokesInventoryWithoutChangingOrders() throws Exception {
+        String inventory = "?sourceId=inventory";
+        String inventoryTool = "inventory_getStock";
+        String approval = """
+                {"approved":true}
+                """;
+        JsonNode orders = approveDemo();
+        assertThat(body(admin("GET", OPERATIONS + inventory, null)).path("imported").asBoolean()).isFalse();
+        var demo = admin("POST", "/api/v1/imports/demo" + inventory, null);
+        assertThat(demo.statusCode()).isEqualTo(200);
+        assertThat(body(demo).path("operations")).singleElement().satisfies(operation -> {
+            assertThat(operation.path("operationId").asText()).isEqualTo("getStock");
+            assertThat(operation.path("approved").asBoolean()).isFalse();
+        });
+        assertThat(admin("PUT", OPERATIONS + "/getStock/approval", approval).statusCode()).isEqualTo(404);
+
+        try (var mcp = connect()) {
+            assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            var approved = admin("PUT", OPERATIONS + "/getStock/approval" + inventory, approval);
+            assertThat(approved.statusCode()).isEqualTo(200);
+            assertThat(mcp.listTools().tools()).extracting(Tool::name)
+                    .containsExactlyInAnyOrder(TOOL_NAME, inventoryTool);
+            var stockTool = mcp.listTools().tools().stream().filter(tool -> tool.name().equals(inventoryTool))
+                    .findFirst().orElseThrow();
+            assertThat(stockTool.inputSchema().required()).containsExactly("sku");
+            assertThat(stockTool.inputSchema().properties()).containsOnlyKeys("sku", "tag");
+
+            String sample;
+            try (var input = new ClassPathResource("demo/inventory.openapi.json").getInputStream()) {
+                sample = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            var upload = (ObjectNode) json.readTree(sample);
+            upload.putArray("servers").addObject().put("url", "https://example.invalid");
+            String document = upload.toString();
+            var previewResponse = admin("POST", PREVIEW + inventory, document);
+            assertThat(previewResponse.statusCode()).isEqualTo(200);
+            var preview = body(previewResponse);
+            var apply = applyWithHeaders(UPLOAD + inventory, document, preview.path("catalogRevision").asText(),
+                    preview.path("previewToken").asText());
+            assertThat(apply.statusCode()).isEqualTo(200);
+
+            var inventoryCatalog = body(admin("GET", OPERATIONS + inventory, null));
+            var rejected = admin("POST", UPLOAD + inventory, ordersSpec());
+            assertThat(rejected.statusCode()).isEqualTo(422);
+            assertThat(body(rejected).path("code").asText()).isEqualTo("INVALID_OPENAPI");
+            assertThat(body(admin("GET", OPERATIONS + inventory, null))).isEqualTo(inventoryCatalog);
+            assertRejectedUpload(admin("POST", UPLOAD, sample), 422, "INVALID_OPENAPI", orders);
+
+            var stock = mcp.callTool(call(inventoryTool, Map.of("sku", "SKU-100", "tag", "QA + café & review")));
+            assertThat(stock.isError()).isFalse();
+            assertThat(json.<JsonNode>valueToTree(stock.structuredContent())).isEqualTo(json.readTree("""
+                    {"sku":"SKU-100","available":17,"tag":"QA + café & review"}
+                    """));
+            assertThat(body(admin("GET", "/api/v1/audit", null)).path("events").get(0).path("tool").asText())
+                    .isEqualTo(inventoryTool);
+            var missing = mcp.callTool(call(inventoryTool, Map.of("sku", "missing")));
+            assertThat(missing.isError()).isTrue();
+            assertThat(((TextContent) missing.content().getFirst()).text()).startsWith("ITEM_NOT_FOUND:");
+
+            assertThat(admin("PUT", OPERATIONS + "/getStock/approval" + inventory, "{\"approved\":false}").statusCode())
+                    .isEqualTo(200);
+            assertThat(mcp.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
+            assertApprovedToolStillWorks(mcp);
+        }
+    }
+
+    @Test
     void independentlyApprovesBothRoutesAndRevokesOnlyTheRemovedRoute() throws Exception {
         approveDemo();
         String statusApproval = OPERATIONS + "/getOrderStatus/approval";
@@ -387,7 +454,7 @@ class ApiBridgeIntegrationTest {
             assertThat(body(admin("GET", "/api/v1/audit", null)).path("events").get(0)
                     .path("invocationId").asText()).isEqualTo(status.meta().get(McpRequest.RESULT_KEY));
             var document = json.readTree(ordersSpec());
-            ((ObjectNode) document.path("paths")).remove(OrderRoute.Kind.STATUS.path());
+            ((ObjectNode) document.path("paths")).remove(FixtureRoute.Kind.STATUS.path());
             assertThat(admin("POST", UPLOAD, document.toString()).statusCode()).isEqualTo(200);
             assertThat(client.listTools().tools()).extracting(Tool::name).containsExactly(TOOL_NAME);
             assertThatThrownBy(() -> client.callTool(call("orders_getOrderStatus", Map.of("orderId", "A-101"))))
@@ -404,7 +471,7 @@ class ApiBridgeIntegrationTest {
         assertThat(admin("PUT", OPERATIONS + "/getOrderStatus/approval", "{\"approved\":true}").statusCode()).isEqualTo(200);
         JsonNode existing = body(admin("GET", OPERATIONS, null));
         var document = json.readTree(ordersSpec());
-        ((ObjectNode) document.path("paths")).remove(OrderRoute.Kind.STATUS.path());
+        ((ObjectNode) document.path("paths")).remove(FixtureRoute.Kind.STATUS.path());
         String replacement = document.toString();
 
         try (var client = connect()) {
@@ -440,7 +507,7 @@ class ApiBridgeIntegrationTest {
     void rejectsAReviewedImportWhenAnApprovalChangesAfterPreview() throws Exception {
         approveDemo();
         var document = json.readTree(ordersSpec());
-        ((ObjectNode) document.path("paths")).remove(OrderRoute.Kind.STATUS.path());
+        ((ObjectNode) document.path("paths")).remove(FixtureRoute.Kind.STATUS.path());
         String replacement = document.toString();
         JsonNode preview = body(admin("POST", PREVIEW, replacement));
         assertThat(preview.path("revokedOperationIds")).isEmpty();
@@ -468,7 +535,7 @@ class ApiBridgeIntegrationTest {
         JsonNode existing = body(admin("GET", OPERATIONS, null));
         String original = ordersSpec();
         var document = json.readTree(original);
-        ((ObjectNode) document.path("paths")).remove(OrderRoute.Kind.STATUS.path());
+        ((ObjectNode) document.path("paths")).remove(FixtureRoute.Kind.STATUS.path());
         String replacement = document.toString();
         JsonNode preview = body(admin("POST", PREVIEW, original));
         assertThat(preview.path("revokedOperationIds")).isEmpty();
@@ -532,7 +599,7 @@ class ApiBridgeIntegrationTest {
     }
 
     private ObjectNode responseMedia(JsonNode document) {
-        return (ObjectNode) document.path("paths").path(OrderRoute.Kind.DETAILS.path()).path("get")
+        return (ObjectNode) document.path("paths").path(FixtureRoute.Kind.DETAILS.path()).path("get")
                 .path("responses").path("200").path("content").path("application/json");
     }
 
@@ -543,7 +610,7 @@ class ApiBridgeIntegrationTest {
                 InvocationOutcome.UPSTREAM_REJECTED, InvocationOutcome.INVALID_UPSTREAM_RESPONSE);
         try (var client = connect()) {
             for (var failure : failures) {
-                doThrow(new OrdersUpstream.Failure(failure)).when(upstream).fetch(any(), any(), any(), any());
+                doThrow(new FixtureUpstream.Failure(failure)).when(upstream).fetch(any(), any(), any(), any());
                 var result = client.callTool(call(TOOL_NAME, Map.of("orderId", "A-100")));
                 assertThat(result.isError()).isTrue();
                 assertThat(((TextContent) result.content().getFirst()).text()).startsWith(failure.name() + ":");

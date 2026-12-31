@@ -1,12 +1,12 @@
 # APIBridge architecture
 
-The MIT-licensed v0.1.0 MVP is released. Development on `main` includes the first v0.2.0 increment, import preview and conditional apply. Its [post-merge CI run](https://github.com/Avi1405/apibridge/actions/runs/50890899243) passed all 20 automated tests and the Docker Compose smoke test. The [project tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1) records the MVP acceptance criteria.
+The MIT-licensed v0.1.0 MVP is released. Development for v0.2.0 adds import preview and conditional apply, source-scoped catalogs, and the trusted Inventory vertical slice. The [project tracker](https://github.com/Avi1405/Avi1405.github.io/issues/1) records the MVP acceptance criteria.
 
 [Portfolio issue and MVP acceptance criteria](https://github.com/Avi1405/Avi1405.github.io/issues/1)
 
 ## Product and delivery
 
-An operator imports the bundled Orders contract or previews and applies compatible OpenAPI 3.0 JSON, approves either or both read routes, and connects an MCP client. The client discovers approved tools, calls them with an order ID and an optional tag, and receives structured synthetic order data. The dashboard shows the outcome in the invocation audit. Approval starts empty on every restart.
+An operator selects Orders or Inventory, imports the bundled contract or previews and applies compatible OpenAPI 3.0 JSON, approves an eligible read route, and connects an MCP client. The client discovers approved tools and calls them with an order ID or SKU and an optional tag. The dashboard shows the outcome in the invocation audit. Approval starts empty on every restart.
 
 | Phase | Scope | Exit criterion |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ An operator imports the bundled Orders contract or previews and applies compatib
 | 2 · Generalize contracts | Bounded OpenAPI 3.x uploads, offline reference policy, multiple locally configured read-only routes, supported parameter constraints and collision checks | Operators can onboard another trusted read-only contract. Invalid, oversized, ambiguous, and unsupported imports fail atomically. |
 | 3 · Operational readiness | Per-client rate limits, correlation across boundaries, metrics, Docker Compose, measured behavior and release notes | A concurrent test exercises configured limits. The demo runs from Compose. Operating assumptions and measurement conditions are documented. Confirm the license before publishing a release. |
 
-The table records the original MVP delivery plan. The released slice proves the core behavior across the dashboard, management API, MCP transport, and REST upstream. Bounded Orders uploads and operational readiness are complete. Multi-source generalization, individual identities, persistent approvals, deployment across replicas, and production networking belong to follow-up design.
+The table records the original MVP delivery plan. The released slice proves the core behavior across the dashboard, management API, MCP transport, and REST upstream. Bounded Orders uploads and operational readiness are complete. Additional upstream types, individual identities, persistent approvals, deployment across replicas, and production networking belong to follow-up design.
 
 The [v0.2.0 development roadmap](roadmap.md) breaks the next phase into small, independently reviewable feature PRs.
 
@@ -30,14 +30,14 @@ flowchart LR
         subgraph App["Application HTTP listener"]
             Access["LocalAccessFilter"]
             Admin["AdminController"]
-            SDK["OrdersToolServer / MCP SDK"]
+            SDK["BridgeToolServer / MCP SDK"]
         end
-        Parser["OrdersContract"]
+        Parser["FixtureContract"]
         Catalog["OperationCatalog"]
-        Execution["OrderExecution"]
-        Upstream["OrdersUpstream"]
+        Execution["ToolExecution"]
+        Upstream["FixtureUpstream"]
         Observability["InvocationAudit and BridgeMetrics"]
-        Fixture["OrdersFixture / loopback HTTP listener"]
+        Fixture["Orders and Inventory / separate loopback listeners"]
 
         Access --> Admin
         Access --> SDK
@@ -55,12 +55,12 @@ flowchart LR
     end
 ```
 
-The Spring Boot application is one process with a management controller and an MCP SDK servlet. Upload validation builds a candidate catalog before acquiring the catalog lock. Preview uses the same parser and computes projected approvals and revocations against the catalog under that lock. It returns the catalog revision and an HMAC-SHA256 token over that revision and the SHA-256 digest of the exact uploaded bytes. The key is generated at process startup, and no candidate documents or preview sessions are retained. Catalog imports and effective approval changes advance the opaque revision. Conditional replacement checks both values within the synchronized state change, so neither stale state nor a substituted document can change approvals. An equivalent executable route retains its approval and registered tool. An omitted route loses both, so a later import requires a fresh approval. Tool invocations check approval immediately before starting the upstream call. Revocation prevents new calls. A call admitted before revocation may finish. The fixture listens on a different ephemeral loopback port and runs in the same JVM for a one-command demo.
+The Spring Boot application is one process with a management controller and an MCP SDK servlet. Upload validation builds a candidate catalog before acquiring the catalog lock. Preview uses the same parser and computes projected approvals and revocations against the catalog under that lock. It returns the catalog revision and an HMAC-SHA256 token over that revision and the SHA-256 digest of the exact uploaded bytes. The key is generated at process startup, and no candidate documents or preview sessions are retained. Catalog imports and effective approval changes advance the opaque revision. Conditional replacement checks both values within the synchronized state change, so neither stale state nor a substituted document can change approvals. An equivalent executable route retains its approval and registered tool. An omitted route loses both, so a later import requires a fresh approval. Tool invocations check approval immediately before starting the upstream call. Revocation prevents new calls. A call admitted before revocation may finish. Each fixture runs on its own ephemeral loopback port in the same JVM.
 
 
 ## Source and operation identity
 
-The application always configures the `orders` source. For local testing it can configure
+The application configures `orders` and `inventory` as built-in sources. For local testing it can configure
 up to seven additional names for the same trusted Orders fixture through
 `APIBRIDGE_ADDITIONAL_ORDERS_SOURCES` (for example, `orders-sandbox`). Source IDs are
 unique lowercase identifiers. Each name has a separate catalog, approvals, and preview
@@ -70,14 +70,14 @@ so namespace boundaries are unambiguous. The default tools retain their existing
 
 Operators can discover the configured IDs at `GET /api/v1/sources` and pass
 `?sourceId=orders-sandbox` to the import, preview, operations, and approval endpoints.
-Omitting the parameter selects `orders` and preserves existing response shapes and the
-dashboard workflow. MCP clients discover the approved tools across configured sources.
+Omitting the parameter selects `orders` and preserves existing response shapes. The dashboard
+uses the source list to select a catalog and clears import previews when switching sources. MCP clients discover the approved tools across configured sources.
 A tool checks the catalog of the source that registered it before invoking the upstream.
 
-These namespaces isolate catalog and approval state. They share the Orders fixture,
-operator and client authentication, client quotas, metrics, and audit feed. An uploaded
-contract cannot add a source or choose an origin. The Inventory adapter and dashboard
-source selector are planned for the next increment.
+Additional Orders namespaces share the Orders fixture. Inventory has a separate numeric loopback
+origin, bearer, and route schema. The approved route selects its upstream from a fixed application
+mapping. The two sources share operator and client authentication, client quotas, metrics, and the
+invocation audit feed. Contract metadata cannot add a source or select an origin.
 
 ## Discovery and invocation sequence
 
@@ -91,7 +91,7 @@ sequenceDiagram
     participant Catalog as Catalog and tool registry
     participant Filter as Auth and quota filter
     participant Exec as MCP handler and execution policy
-    participant Orders as Local Orders API
+    participant Fixture as Local fixture API
     participant Audit as Audit and metrics
 
     Operator->>Admin: Import OpenAPI and approve GET operation
@@ -111,8 +111,8 @@ sequenceDiagram
             Exec->>Audit: Record rejection
             Exec-->>Client: Sanitized MCP tool error
         else Approved and valid
-            Exec->>Orders: GET with encoded parameters and request ID
-            Orders-->>Exec: HTTP response
+            Exec->>Fixture: GET with encoded parameters and request ID
+            Fixture-->>Exec: HTTP response
             Exec->>Audit: Record outcome and duration
             Exec-->>Client: Structured result or tool error
         end
@@ -136,9 +136,9 @@ apibridge/
     execution/                     Argument checks, HTTP execution and audit
     mcp/                           SDK transport and tool registration
     security/                      Loopback and separate bearer authorization
-    demo/                          Synthetic Orders HTTP fixture
+    demo/                          Synthetic Orders and Inventory HTTP fixtures
   src/main/resources/
-    demo/orders.openapi.json       Bundled upstream OpenAPI contract
+    demo/*.openapi.json            Bundled upstream OpenAPI contracts
     static/openapi.yaml            Canonical management OpenAPI contract
     static/                        Same-origin dashboard
   src/test/                        Unit and HTTP integration tests
@@ -150,7 +150,7 @@ apibridge/
 | --- | --- |
 | Java 21, Spring Boot 3.5, SDK 1.1 Streamable HTTP | Use the SDK servlet and real SDK client on the 2025-11-25 protocol family. Keep Spring MVC for management and static assets. There is no LLM dependency. [Spring Boot system requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html) · [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [MCP Java SDK releases](https://github.com/modelcontextprotocol/java-sdk/releases) |
 | OpenAPI-first management and upstream contracts | Serve the checked-in management specification directly. Parse bundled and uploaded JSON with the same size, nesting, and reference checks before handing the JSON tree to Swagger Parser. Contract and integration tests cover the runnable behavior. [Swagger Parser](https://github.com/swagger-api/swagger-parser) |
-| Fixed fixture operation policy | Import lists the operations declared in the contract. Only the two application-owned Orders GET paths with their expected operation IDs, parameter shapes, and response schemas can be approved. The same fixed output schema is advertised through MCP and enforced at the upstream boundary. Tool names derive from the fixed source and operation ID. Curated MCP descriptions keep upstream text out of model-facing instructions. |
+| Fixed fixture operation policy | Import lists the operations declared in the contract. Each source permits only application-owned GET paths with their expected operation IDs, parameter shapes, and response schemas. The same fixed output schema is advertised through MCP and enforced at the upstream boundary. Tool names derive from the fixed source and operation ID. Curated MCP descriptions keep upstream text out of model-facing instructions. |
 | Document-bound imports | An opaque catalog revision changes on successful replacement and effective approval changes. A server-issued HMAC token binds the exact uploaded bytes to that revision. Validation runs before locking, then preview or conditional apply evaluates the catalog under the same lock. A stale revision returns `409 CATALOG_CHANGED`, a mismatched token returns `409 PREVIEW_MISMATCH`, and an incomplete header pair returns `400 PREVIEW_REQUIRED`. Direct API imports can omit both headers. |
 | In-memory state and static browser assets | Catalog, counters, per-client quotas, and the latest 100 tool executions live in one process. Replicas would have independent state and quotas. A page with HTML, CSS, and JavaScript calls the same management API available to other clients. |
 | Separate bearer credentials | One operator bearer protects management routes. Distinct caller bearers protect MCP. Each client ID has its own fixed 60-second window and a configured request quota. The bootstrap script generates both. The dashboard retains its entered operator credential in memory for the open page. The fixture uses a third random credential, generated and retained server-side. |
@@ -163,8 +163,8 @@ apibridge/
 | OpenAPI document → catalog | The preview and upload endpoints accept uncompressed OpenAPI 3.0 JSON up to 64 KiB and 64 nesting levels. Duplicate keys, trailing bytes other than JSON whitespace, all `$ref` and `$dynamicRef` keys, and incompatible input or response schemas are rejected. Swagger parses the JSON tree directly without running its resolver. Preview is read-only. Invalid uploads, stale revisions and document substitutions preserve the catalog and approvals. |
 | Catalog → discovery and execution | Approval and the exact GET allowlist are both required. The POST fixture operation is visible as ineligible. MCP names and input schemas come from the mapped operation, and descriptions come from application-owned text. |
 | Tool arguments → upstream | Only known string parameters are accepted. IDs use a restricted single-segment alphabet and query values are percent-encoded. Scheme, IP, port, method, and headers are constructed internally. A 16 KiB MCP request cap bounds protocol payloads. |
-| Bridge → Orders | HTTP is restricted to the in-process fixture on numeric IPv4 loopback. The client disables redirects and proxies, sets a one-second connection timeout and a two-second total deadline, and caps response bodies at 16 KiB. The fixture's bearer is attached internally. |
-| Orders → MCP and audit | Successful JSON objects must satisfy the route-specific closed output schema before becoming structured content. Required fields, types, nonnegative total cents and unexpected fields are checked. Treat all values as untrusted data. Map upstream failures to fixed messages. Audit only the server-generated request ID, completion time, client ID, tool, outcome, and elapsed milliseconds. The request ID also appears in the HTTP response, MCP result metadata, and outbound fixture request. The SDK enforces protocol-level failures before a tool handler is entered. |
+| Bridge → fixture | HTTP is restricted to the route’s in-process fixture on its dedicated numeric IPv4 loopback port. The client disables redirects and proxies, sets a one-second connection timeout and a two-second total deadline, and caps response bodies at 16 KiB. The fixture's bearer is attached internally. |
+| Fixture → MCP and audit | Successful JSON objects must satisfy the route-specific closed output schema before becoming structured content. Required fields, types, nonnegative integer amounts and unexpected fields are checked. Treat all values as untrusted data. Map upstream failures to fixed messages. Audit only the server-generated request ID, completion time, client ID, tool, outcome, and elapsed milliseconds. The request ID also appears in the HTTP response, MCP result metadata, and outbound fixture request. The SDK enforces protocol-level failures before a tool handler is entered. |
 
 Production deployment needs TLS, identity and credential rotation, shared state and quotas across replicas, and explicit egress enforcement. Any future configurable target must pass scheme/authority validation, DNS/IP checks at connection time against rebinding, and egress controls covering private, link-local, loopback, and metadata addresses. Redirects should stay disabled. The Compose profile permits bridge-network peers and depends on the loopback port publication and a trusted Docker host. Keep the container mode off in native runs. Both launch modes are scoped to a single trusted development machine.
 

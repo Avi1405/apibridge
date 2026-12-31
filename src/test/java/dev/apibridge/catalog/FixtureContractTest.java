@@ -15,8 +15,8 @@ import org.springframework.core.io.ClassPathResource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class OrdersContractTest {
-    private final OrdersContract contract = new OrdersContract(new ObjectMapper()
+class FixtureContractTest {
+    private final FixtureContract contract = new FixtureContract(new ObjectMapper()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS));
 
@@ -24,19 +24,19 @@ class OrdersContractTest {
     void mapsOnlyTheConfiguredReadOperation() throws IOException {
         var entries = read(fixture());
         assertThat(entries).containsOnlyKeys("getOrder", "getOrderStatus", "createOrder");
-        assertThat(entries.get("getOrder").route().kind()).isEqualTo(OrderRoute.Kind.DETAILS);
-        assertThat(entries.get("getOrder").route().orderId().jsonSchema()).containsEntry("maxLength", 32);
-        assertThat(entries.get("getOrderStatus").route().kind()).isEqualTo(OrderRoute.Kind.STATUS);
+        assertThat(entries.get("getOrder").route().kind()).isEqualTo(FixtureRoute.Kind.DETAILS);
+        assertThat(entries.get("getOrder").route().id().jsonSchema()).containsEntry("maxLength", 32);
+        assertThat(entries.get("getOrderStatus").route().kind()).isEqualTo(FixtureRoute.Kind.STATUS);
         assertThat(entries.get("createOrder").route()).isNull();
     }
 
     @Test
     void rejectsMalformedDuplicateOversizedAndUnsupportedDocuments() throws IOException {
-        assertThatThrownBy(() -> read("{")).isInstanceOf(OrdersContract.Rejected.class);
+        assertThatThrownBy(() -> read("{")).isInstanceOf(FixtureContract.Rejected.class);
         assertThatThrownBy(() -> read("{\"openapi\":\"3.0.3\",\"openapi\":\"3.0.3\"}"))
-                .isInstanceOf(OrdersContract.Rejected.class);
-        assertThatThrownBy(() -> read(fixture() + "{}")).isInstanceOf(OrdersContract.Rejected.class);
-        assertThatThrownBy(() -> read(" ".repeat(OrdersContract.MAX_BYTES + 1)))
+                .isInstanceOf(FixtureContract.Rejected.class);
+        assertThatThrownBy(() -> read(fixture() + "{}")).isInstanceOf(FixtureContract.Rejected.class);
+        assertThatThrownBy(() -> read(" ".repeat(FixtureContract.MAX_BYTES + 1)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("size");
         assertThatThrownBy(() -> read(fixture().replace("3.0.3", "3.1.0")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("3.0");
@@ -88,7 +88,7 @@ class OrdersContractTest {
         }
     }
 
-    private Map<String, OrdersContract.Entry> read(String input) throws IOException {
-        return contract.read(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8))).entries();
+    private Map<String, FixtureContract.Entry> read(String input) throws IOException {
+        return contract.read(FixtureSource.ORDERS, new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8))).entries();
     }
 }

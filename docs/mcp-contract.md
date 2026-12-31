@@ -10,8 +10,9 @@ Import preview leaves discovery and approvals untouched. A conditional replaceme
 | --- | --- | --- |
 | `getOrder` | `orders_getOrder` | `GET /orders/{orderId}` |
 | `getOrderStatus` | `orders_getOrderStatus` | `GET /orders/{orderId}/status` |
+| `getStock` | `inventory_getStock` | `GET /inventory/{sku}` |
 
-Both tools use the same input schema.
+The Orders tools use this input schema. Inventory uses the same constraints with a required `sku` field in place of `orderId`.
 
 ```json
 {
@@ -25,14 +26,15 @@ Both tools use the same input schema.
 }
 ```
 
-`tag` allows printable Unicode text and is passed as one encoded query value. A successful call returns the upstream JSON object as MCP `structuredContent`. Both tools advertise an `outputSchema` with the following required fields. `tag` is an optional string for both.
+`tag` allows printable Unicode text and is passed as one encoded query value. A successful call returns the upstream JSON object as MCP `structuredContent`. Tools advertise an `outputSchema` with the following required fields. `tag` is optional for all tools.
 
 | Tool | Required output fields |
 | --- | --- |
 | `orders_getOrder` | `id` (string), `status` (string), `totalCents` (nonnegative integer) |
 | `orders_getOrderStatus` | `id` (string), `status` (string) |
+| `inventory_getStock` | `sku` (string), `available` (nonnegative integer) |
 
-The bridge validates required fields, types, and unexpected properties before returning a result. The fixed output schemas set `additionalProperties: false`. A sample order is `A-100`.
+The bridge validates required fields, types, and unexpected properties before returning a result. The fixed output schemas set `additionalProperties: false`. Sample IDs are order `A-100` and inventory SKU `SKU-100`.
 
 | Condition | Client sees |
 | --- | --- |
@@ -42,7 +44,7 @@ The bridge validates required fields, types, and unexpected properties before re
 | Tool absent or revoked | MCP unknown-tool JSON-RPC error from the SDK. An invocation that reaches a handler after revocation receives `TOOL_UNAVAILABLE`. |
 | Invalid arguments | Tool error `INVALID_ARGUMENTS` |
 | Upstream deadline exceeded | Tool error `UPSTREAM_TIMEOUT` |
-| Upstream 404 | Tool error `ORDER_NOT_FOUND` |
+| Upstream 404 | Tool error `ORDER_NOT_FOUND` or `ITEM_NOT_FOUND` according to the source |
 | Upstream 429 | Tool error `UPSTREAM_RATE_LIMITED` |
 | Other upstream non-2xx or redirect | Tool error `UPSTREAM_REJECTED` |
 | Transport failure | Tool error `UPSTREAM_UNAVAILABLE` |

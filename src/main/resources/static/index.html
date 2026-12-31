@@ -20,7 +20,7 @@
         <div class="page-heading">
             <div>
                 <h1>Developer console</h1>
-                <p>Approve Orders operations for MCP clients and review tool calls.</p>
+                <p>Approve operations for MCP clients and review tool calls.</p>
             </div>
             <span class="connection-status" id="access-status">Operator disconnected</span>
         </div>
@@ -29,9 +29,15 @@
                 <div class="panel-header">
                     <div>
                         <h2 id="operations-heading">Operations</h2>
-                        <p>Orders OpenAPI catalog</p>
+                        <p id="catalog-label">Orders OpenAPI catalog</p>
                     </div>
-                    <button class="primary" id="import-demo" type="button" disabled>Import Orders</button>
+                    <div class="source-actions">
+                        <div>
+                            <label for="source-id">Source</label>
+                            <select id="source-id" disabled><option value="orders">Orders</option></select>
+                        </div>
+                        <button class="primary" id="import-demo" type="button" disabled>Import Orders</button>
+                    </div>
                 </div>
                 <form class="upload-form" id="upload-form">
                     <label for="openapi-file">OpenAPI 3.0 JSON file</label>

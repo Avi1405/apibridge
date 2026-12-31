@@ -1,0 +1,42 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Synthetic Inventory API", "version": "1.0.0"},
+  "paths": {
+    "/inventory/{sku}": {
+      "get": {
+        "operationId": "getStock",
+        "summary": "Get synthetic stock availability",
+        "parameters": [
+          {
+            "name": "sku", "in": "path", "required": true,
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$", "minLength": 1, "maxLength": 32}
+          },
+          {
+            "name": "tag", "in": "query",
+            "schema": {"type": "string", "minLength": 1, "maxLength": 64}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synthetic stock availability",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["sku", "available"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "sku": {"type": "string"},
+                    "available": {"type": "integer", "minimum": 0},
+                    "tag": {"type": "string"}
+                  }
+                }
+              }
+            }
+          },
+          "404": {"description": "SKU not found"}
+        }
+      }
+    }
+  }
+}

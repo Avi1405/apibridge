@@ -25,25 +25,27 @@ import org.springframework.http.HttpStatus;
 public class OperationCatalog {
     private static final String PREVIEW_MAC = "HmacSHA256";
     private final String sourceId;
-    private final OrdersContract contract;
+    private final FixtureSource source;
+    private final FixtureContract contract;
     private final SecretKeySpec previewKey = newPreviewKey();
-    private Map<String, OrdersContract.Entry> entries = Map.of();
-    private final Map<String, OrderRoute> approved = new HashMap<>();
+    private Map<String, FixtureContract.Entry> entries = Map.of();
+    private final Map<String, FixtureRoute> approved = new HashMap<>();
     private UUID revision = UUID.randomUUID();
 
-    OperationCatalog(String sourceId, OrdersContract contract) {
+    OperationCatalog(String sourceId, FixtureSource source, FixtureContract contract) {
         this.sourceId = sourceId;
+        this.source = source;
         this.contract = contract;
     }
 
-    public String toolName(OrderRoute route) {
+    public String toolName(FixtureRoute route) {
         return sourceId + "_" + route.kind().operationId();
     }
 
     public synchronized Snapshot importDemo() throws IOException {
         if (entries.isEmpty()) {
-            try (InputStream input = new ClassPathResource("demo/orders.openapi.json").getInputStream()) {
-                entries = contract.read(input).entries();
+            try (InputStream input = new ClassPathResource(source.contractResource()).getInputStream()) {
+                entries = contract.read(source, input).entries();
                 revision = UUID.randomUUID();
             }
         }
@@ -59,7 +61,7 @@ public class OperationCatalog {
         }
     }
 
-    public Snapshot upload(InputStream input, String expectedRevision, String previewToken, Consumer<OrderRoute> hide)
+    public Snapshot upload(InputStream input, String expectedRevision, String previewToken, Consumer<FixtureRoute> hide)
             throws IOException {
         var candidate = readCandidate(input);
         synchronized (this) {
@@ -106,10 +108,10 @@ public class OperationCatalog {
         }
     }
 
-    private OrdersContract.Candidate readCandidate(InputStream input) throws IOException {
+    private FixtureContract.Candidate readCandidate(InputStream input) throws IOException {
         try {
-            return contract.read(input);
-        } catch (OrdersContract.Rejected rejection) {
+            return contract.read(source, input);
+        } catch (FixtureContract.Rejected rejection) {
             HttpStatus status = switch (rejection.reason()) {
                 case INVALID_JSON -> HttpStatus.BAD_REQUEST;
                 case CONTRACT_TOO_LARGE -> HttpStatus.PAYLOAD_TOO_LARGE;
@@ -119,7 +121,7 @@ public class OperationCatalog {
         }
     }
 
-    private List<String> revokedApprovals(Map<String, OrdersContract.Entry> candidate) {
+    private List<String> revokedApprovals(Map<String, FixtureContract.Entry> candidate) {
         return approved.entrySet().stream().filter(approval -> {
             var replacement = candidate.get(approval.getKey());
             return replacement == null || !approval.getValue().equals(replacement.route());
@@ -130,12 +132,12 @@ public class OperationCatalog {
         return new Snapshot(!entries.isEmpty(), entries.values().stream().map(this::view).toList());
     }
 
-    public synchronized OperationView setApproval(String id, boolean enabled, BiConsumer<OrderRoute, Boolean> expose) {
+    public synchronized OperationView setApproval(String id, boolean enabled, BiConsumer<FixtureRoute, Boolean> expose) {
         var entry = entries.get(id);
         if (entry == null) {
             throw new ApiProblem(HttpStatus.NOT_FOUND, "OPERATION_NOT_FOUND", "Import the contract and select a listed operation.");
         }
-        OrderRoute route = entry.route();
+        FixtureRoute route = entry.route();
         if (route == null) {
             throw new ApiProblem(HttpStatus.UNPROCESSABLE_ENTITY, "OPERATION_INELIGIBLE", "Only configured read-only operations can be selected.");
         }
@@ -151,12 +153,12 @@ public class OperationCatalog {
         return view(entry);
     }
 
-    public synchronized boolean isApproved(OrderRoute route) {
+    public synchronized boolean isApproved(FixtureRoute route) {
         return route.equals(approved.get(route.kind().operationId()));
     }
 
-    private OperationView view(OrdersContract.Entry entry) {
-        OrderRoute route = entry.route();
+    private OperationView view(FixtureContract.Entry entry) {
+        FixtureRoute route = entry.route();
         return new OperationView(entry.operationId(), entry.method(), entry.path(),
                 route != null, route != null && isApproved(route), route == null ? null : toolName(route));
     }

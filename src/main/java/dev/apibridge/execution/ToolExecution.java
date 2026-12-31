@@ -2,13 +2,12 @@ package dev.apibridge.execution;
 
 import java.time.Instant;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.apibridge.catalog.OperationCatalog;
-import dev.apibridge.catalog.OrderRoute;
+import dev.apibridge.catalog.FixtureRoute;
 import dev.apibridge.mcp.McpRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,28 +16,27 @@ import org.springframework.stereotype.Service;
 import static dev.apibridge.execution.InvocationOutcome.*;
 
 @Service
-public class OrderExecution {
-    private static final Logger LOG = LoggerFactory.getLogger(OrderExecution.class);
-    private static final Set<String> ARGUMENT_NAMES = Set.of("orderId", "tag");
-    private static final Pattern ORDER_ID = Pattern.compile(OrderRoute.ORDER_ID_PATTERN);
+public class ToolExecution {
+    private static final Logger LOG = LoggerFactory.getLogger(ToolExecution.class);
+    private static final Pattern RESOURCE_ID = Pattern.compile(FixtureRoute.ID_PATTERN);
     private static final Pattern NON_PRINTING = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}]");
 
-    private final OrdersUpstream upstream;
+    private final FixtureUpstream upstream;
     private final InvocationAudit audit;
     private final BridgeMetrics metrics;
 
-    OrderExecution(OrdersUpstream upstream, InvocationAudit audit, BridgeMetrics metrics) {
+    ToolExecution(FixtureUpstream upstream, InvocationAudit audit, BridgeMetrics metrics) {
         this.upstream = upstream;
         this.audit = audit;
         this.metrics = metrics;
     }
 
-    public Result invoke(OperationCatalog catalog, OrderRoute route, Map<String, Object> arguments, McpRequest request) {
+    public Result invoke(OperationCatalog catalog, FixtureRoute route, Map<String, Object> arguments, McpRequest request) {
         long start = System.nanoTime();
         Result result;
         try {
             result = execute(catalog, route, arguments, request);
-        } catch (OrdersUpstream.Failure e) {
+        } catch (FixtureUpstream.Failure e) {
             result = failed(e.outcome());
         } catch (RuntimeException e) {
             LOG.error("Unexpected tool execution failure for invocation {} ({})", request.requestId(), e.getClass().getSimpleName());
@@ -51,9 +49,10 @@ public class OrderExecution {
         return result;
     }
 
-    private Result execute(OperationCatalog catalog, OrderRoute route, Map<String, Object> arguments, McpRequest request) {
-        if (arguments == null || !ARGUMENT_NAMES.containsAll(arguments.keySet())
-                || !(arguments.get("orderId") instanceof String orderId) || !ORDER_ID.matcher(orderId).matches()) {
+    private Result execute(OperationCatalog catalog, FixtureRoute route, Map<String, Object> arguments, McpRequest request) {
+        String idParameter = route.kind().idParameter();
+        if (arguments == null || arguments.keySet().stream().anyMatch(name -> !idParameter.equals(name) && !"tag".equals(name))
+                || !(arguments.get(idParameter) instanceof String id) || !RESOURCE_ID.matcher(id).matches()) {
             return failed(INVALID_ARGUMENTS);
         }
         String tag = null;
@@ -66,10 +65,10 @@ public class OrderExecution {
         if (!catalog.isApproved(route)) {
             return failed(TOOL_UNAVAILABLE);
         }
-        return new Result(SUCCESS, upstream.fetch(route.kind(), orderId, tag, request.requestId()));
+        return new Result(SUCCESS, upstream.fetch(route.kind(), id, tag, request.requestId()));
     }
 
-    private boolean validTag(String value, OrderRoute.ParameterSchema schema) {
+    private boolean validTag(String value, FixtureRoute.ParameterSchema schema) {
         int length = value.codePointCount(0, value.length());
         return length >= schema.minLength() && length <= schema.maxLength()
                 && !NON_PRINTING.matcher(value).find();

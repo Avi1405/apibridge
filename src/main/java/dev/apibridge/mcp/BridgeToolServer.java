@@ -7,9 +7,9 @@ import java.util.Map;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.apibridge.catalog.OperationCatalog;
-import dev.apibridge.catalog.OrderRoute;
+import dev.apibridge.catalog.FixtureRoute;
 import dev.apibridge.execution.InvocationOutcome;
-import dev.apibridge.execution.OrderExecution;
+import dev.apibridge.execution.ToolExecution;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
@@ -26,13 +26,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.stereotype.Component;
 
 @Component
-public class OrdersToolServer {
+public class BridgeToolServer {
     public static final String PATH = "/mcp";
-    private final OrderExecution execution;
+    private final ToolExecution execution;
     private final HttpServletStatelessServerTransport transport;
     private final McpStatelessSyncServer server;
 
-    OrdersToolServer(OrderExecution execution, ObjectMapper json) {
+    BridgeToolServer(ToolExecution execution, ObjectMapper json) {
         this.execution = execution;
         var mapper = new JacksonMcpJsonMapper(json);
         transport = HttpServletStatelessServerTransport.builder()
@@ -65,17 +65,18 @@ public class OrdersToolServer {
         return catalog.upload(input, expectedRevision, previewToken, route -> server.removeTool(catalog.toolName(route)));
     }
 
-    private void expose(OperationCatalog catalog, OrderRoute route, boolean enabled) {
+    private void expose(OperationCatalog catalog, FixtureRoute route, boolean enabled) {
         if (!enabled) {
             server.removeTool(catalog.toolName(route));
             return;
         }
 
-        var schema = new JsonSchema("object", Map.of("orderId", route.orderId().jsonSchema(), "tag",
-                route.tag().jsonSchema()), List.of("orderId"), false, null, null);
+        String id = route.kind().idParameter();
+        var schema = new JsonSchema("object", Map.of(id, route.id().jsonSchema(), "tag",
+                route.tag().jsonSchema()), List.of(id), false, null, null);
         var tool = Tool.builder()
                 .name(catalog.toolName(route))
-                .description(route.kind().description() + " The optional tag is echoed by the Orders API.")
+                .description(route.kind().description() + " The optional tag is echoed by the fixture.")
                 .inputSchema(schema)
                 .outputSchema(route.kind().responseSchema().jsonSchema())
                 .build();
@@ -83,7 +84,7 @@ public class OrdersToolServer {
                 (context, request) -> call(catalog, route, request.arguments(), (McpRequest) context.get(McpRequest.ATTRIBUTE))));
     }
 
-    private CallToolResult call(OperationCatalog catalog, OrderRoute route, Map<String, Object> arguments, McpRequest request) {
+    private CallToolResult call(OperationCatalog catalog, FixtureRoute route, Map<String, Object> arguments, McpRequest request) {
         var result = execution.invoke(catalog, route, arguments, request);
         var response = CallToolResult.builder().meta(Map.of(McpRequest.RESULT_KEY, request.requestId().toString()));
         if (result.outcome() == InvocationOutcome.SUCCESS) {
