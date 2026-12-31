@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Discover and invoke the approved Orders tool over MCP Streamable HTTP."""
+"""Discover and invoke an approved fixture tool over MCP Streamable HTTP."""
 
 import argparse
 import getpass
@@ -13,10 +13,11 @@ from time import perf_counter
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--tool", choices=("getOrder", "getOrderStatus"), default="getOrder")
+    parser.add_argument("--tool", choices=("getOrder", "getOrderStatus", "getStock"), default="getOrder")
     parser.add_argument("--samples", type=int, default=1)
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--order-id", default="A-100")
+    parser.add_argument("--sku", default="SKU-100")
     parser.add_argument("--tag", default="QA + café & priority=1")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
@@ -69,12 +70,16 @@ def main():
         send("notifications/initialized")
 
         names = [tool["name"] for tool in send("tools/list", 2)["tools"]]
-        tool = "orders_" + args.tool
+        inventory = args.tool == "getStock"
+        tool = "inventory_getStock" if inventory else "orders_" + args.tool
+        argument_name, result_id, resource_id = (
+            ("sku", "sku", args.sku) if inventory else ("orderId", "id", args.order_id)
+        )
         if tool not in names:
             raise SystemExit(f"Approve {args.tool} in the operator console, then run the client again.")
         print("Discovered " + ", ".join(names))
-        arguments = {"orderId": args.order_id, "tag": args.tag}
-        samples, errors, order = [], 0, None
+        arguments = {argument_name: resource_id, "tag": args.tag}
+        samples, errors, payload = [], 0, None
         for index in range(args.warmup + args.samples):
             start = perf_counter()
             result = send("tools/call", index + 3, {"name": tool, "arguments": arguments})
@@ -86,11 +91,11 @@ def main():
                     raise SystemExit(result["content"][0]["text"])
                 errors += 1
                 continue
-            order = result["structuredContent"]
-            if order.get("id") != args.order_id or order.get("tag") != args.tag:
-                raise SystemExit("The structured result did not match the requested order and tag.")
-        if order is not None:
-            print(json.dumps(order, ensure_ascii=False, indent=2))
+            payload = result["structuredContent"]
+            if payload.get(result_id) != resource_id or payload.get("tag") != args.tag:
+                raise SystemExit("The structured result did not match the requested resource and tag.")
+        if payload is not None:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
         if args.samples > 1:
             ordered = sorted(samples)
             p95 = ordered[(95 * len(ordered) + 99) // 100 - 1]

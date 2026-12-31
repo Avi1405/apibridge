@@ -14,21 +14,23 @@ import org.springframework.stereotype.Service;
 @Service
 public class SourceCatalogs {
     private static final String DEFAULT_SOURCE = "orders";
-    private static final int MAX_SOURCES = 8;
+    private static final int MAX_ADDITIONAL_ORDERS_SOURCES = 7;
     private static final Pattern SOURCE_ID = Pattern.compile("[a-z][a-z0-9-]{0,31}");
     private final Map<String, OperationCatalog> catalogs;
 
-    SourceCatalogs(OrdersContract contract, @Value("${apibridge.additional-orders-sources:}") String additionalSources) {
+    SourceCatalogs(FixtureContract contract, @Value("${apibridge.additional-orders-sources:}") String additionalSources) {
         var configured = new LinkedHashMap<String, OperationCatalog>();
-        configured.put(DEFAULT_SOURCE, new OperationCatalog(DEFAULT_SOURCE, contract));
+        for (var source : FixtureSource.values()) {
+            configured.put(source.id(), new OperationCatalog(source.id(), source, contract));
+        }
         if (!additionalSources.isBlank()) {
             for (String value : additionalSources.split(",", -1)) {
                 String id = value.strip();
-                if (!SOURCE_ID.matcher(id).matches() || configured.containsKey(id) || configured.size() == MAX_SOURCES) {
+                if (!SOURCE_ID.matcher(id).matches() || configured.containsKey(id) || configured.size() >= FixtureSource.values().length + MAX_ADDITIONAL_ORDERS_SOURCES) {
                     throw new IllegalArgumentException("Configure up to seven distinct additional Orders source IDs matching "
-                            + SOURCE_ID.pattern() + ". The orders ID is reserved.");
+                            + SOURCE_ID.pattern() + ". The built-in source IDs are reserved.");
                 }
-                configured.put(id, new OperationCatalog(id, contract));
+                configured.put(id, new OperationCatalog(id, FixtureSource.ORDERS, contract));
             }
         }
         catalogs = Collections.unmodifiableMap(configured);

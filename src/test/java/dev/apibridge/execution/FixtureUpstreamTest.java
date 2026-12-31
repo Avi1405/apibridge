@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import dev.apibridge.catalog.OrderRoute;
+import dev.apibridge.catalog.FixtureRoute;
 import dev.apibridge.mcp.McpRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,11 +25,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 
-class OrdersUpstreamTest {
+class FixtureUpstreamTest {
     private static final UUID REQUEST_ID = UUID.fromString("ea835626-3c4b-4726-88b3-f876f9ae1883");
     private final ObjectMapper json = new ObjectMapper();
     private HttpServer stub;
-    private OrdersUpstream upstream;
+    private FixtureUpstream upstream;
     private AtomicInteger calls;
 
     @BeforeEach
@@ -37,7 +37,7 @@ class OrdersUpstreamTest {
         calls = new AtomicInteger();
         stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
         stub.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
-        upstream = new OrdersUpstream(URI.create("http://127.0.0.1:" + stub.getAddress().getPort()),
+        upstream = new FixtureUpstream(URI.create("http://127.0.0.1:" + stub.getAddress().getPort()),
                 "Bearer test-fixture-token", json);
         stub.start();
     }
@@ -66,7 +66,7 @@ class OrdersUpstreamTest {
                 respond(exchange, 200, "application/json", "{\"id\":\"A-100\",\"status\":\"SHIPPED\",\"totalCents\":4999}", false);
             }
         });
-        assertThat(upstream.fetch(OrderRoute.Kind.DETAILS, "A-100", "QA + café & test=1", REQUEST_ID).path("id").asText()).isEqualTo("A-100");
+        assertThat(upstream.fetch(FixtureRoute.Kind.DETAILS, "A-100", "QA + café & test=1", REQUEST_ID).path("id").asText()).isEqualTo("A-100");
         assertThat(calls).hasValue(1);
     }
 
@@ -138,10 +138,10 @@ class OrdersUpstreamTest {
         for (String id : new String[]{"missing", "wrong", "negative", "decimal", "extra", "tag"}) {
             assertFailure(id, INVALID_UPSTREAM_RESPONSE);
         }
-        assertThat(upstream.fetch(OrderRoute.Kind.STATUS, "A-100", "demo", REQUEST_ID).path("status").asText())
+        assertThat(upstream.fetch(FixtureRoute.Kind.STATUS, "A-100", "demo", REQUEST_ID).path("status").asText())
                 .isEqualTo("SHIPPED");
-        assertThatThrownBy(() -> upstream.fetch(OrderRoute.Kind.STATUS, "unexpected", null, REQUEST_ID))
-                .isInstanceOfSatisfying(OrdersUpstream.Failure.class, failure ->
+        assertThatThrownBy(() -> upstream.fetch(FixtureRoute.Kind.STATUS, "unexpected", null, REQUEST_ID))
+                .isInstanceOfSatisfying(FixtureUpstream.Failure.class, failure ->
                         assertThat(failure.outcome()).isEqualTo(INVALID_UPSTREAM_RESPONSE));
     }
 
@@ -173,17 +173,17 @@ class OrdersUpstreamTest {
     void acceptsOnlyAnExplicitNumericLoopbackOrigin() {
         for (String origin : new String[]{"https://127.0.0.1:1234", "http://localhost:1234",
                 "http://169.254.169.254:1234", "http://10.0.0.2:1234", "http://127.0.0.1:1234/path"}) {
-            assertThatThrownBy(() -> new OrdersUpstream(URI.create(origin), "test", json))
+            assertThatThrownBy(() -> new FixtureUpstream(URI.create(origin), "test", json))
                     .isInstanceOf(IllegalArgumentException.class);
         }
     }
 
     private String oversized() {
-        return "{\"data\":\"" + "x".repeat(OrdersUpstream.MAX_RESPONSE_BYTES) + "\"}";
+        return "{\"data\":\"" + "x".repeat(FixtureUpstream.MAX_RESPONSE_BYTES) + "\"}";
     }
 
     private void assertFailure(String id, InvocationOutcome outcome) {
-        assertThatThrownBy(() -> upstream.fetch(OrderRoute.Kind.DETAILS, id, null, REQUEST_ID)).isInstanceOfSatisfying(OrdersUpstream.Failure.class, failure ->
+        assertThatThrownBy(() -> upstream.fetch(FixtureRoute.Kind.DETAILS, id, null, REQUEST_ID)).isInstanceOfSatisfying(FixtureUpstream.Failure.class, failure ->
                 assertThat(failure.outcome()).isEqualTo(outcome));
     }
 

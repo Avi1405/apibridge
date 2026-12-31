@@ -8,10 +8,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SourceCatalogsTest {
     @ParameterizedTest
-    @ValueSource(strings = {"orders", "sandbox,sandbox", "order_sandbox", "sandbox,",
+    @ValueSource(strings = {"orders", "inventory", "sandbox,sandbox", "order_sandbox", "sandbox,",
             "one,two,three,four,five,six,seven,eight"})
     void rejectsAmbiguousOrExcessSourceConfiguration(String sourceIds) {
-        var contract = new OrdersContract(new ObjectMapper());
+        var contract = new FixtureContract(new ObjectMapper());
 
         assertThatThrownBy(() -> new SourceCatalogs(contract, sourceIds))
                 .isInstanceOf(IllegalArgumentException.class);

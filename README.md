@@ -4,16 +4,16 @@
 
 **An OpenAPI-to-MCP bridge for explicitly approved REST operations.** APIBridge turns compatible OpenAPI contracts into discoverable MCP tools and enforces approval and execution policy at runtime.
 
-Built with Java 21, Spring Boot, the official MCP Java SDK, Swagger Parser, and Docker Compose. The demo includes a developer console, a versioned management API, a real MCP server, and a synthetic local Orders API.
+Built with Java 21, Spring Boot, the official MCP Java SDK, Swagger Parser, and Docker Compose. The demo includes a developer console, a versioned management API, a real MCP server, and synthetic Orders and Inventory APIs.
 
-The latest published release is v0.1.0. This README describes `main`, which includes the first completed increment of the [v0.2.0 roadmap](docs/roadmap.md).
+The latest published release is v0.1.0. This README describes `main`, which includes import preview, source-scoped approvals, and Inventory from the [v0.2.0 roadmap](docs/roadmap.md).
 
 ## Engineering highlights
 
 - **API-first design.** Serve a versioned OpenAPI management contract, import bounded OpenAPI 3.0 documents, and map compatible GET operations to stable MCP names and JSON input and output schemas.
 - **Explicit execution controls.** Separate operator and MCP bearer credentials, approve or revoke each tool independently, and constrain outbound traffic to fixed fixture paths.
 - **Reliability and observability.** Enforce request quotas, connection and response limits, timeouts, structured errors, cross-boundary request correlation, and a bounded invocation audit.
-- **Reproducible validation.** Run 24 automated tests and a Docker Compose smoke test in CI. Two local benchmark runs recorded zero errors across 150 measured calls.
+- **Reproducible validation.** Run the automated test suite and a Docker Compose smoke test in CI. Two local benchmark runs recorded zero errors across 150 measured calls.
 
 ## Architecture
 
@@ -35,9 +35,10 @@ flowchart LR
     end
     Console --> Gateway
     HTTP --> Orders["Synthetic Orders REST API"]
+    HTTP --> Inventory["Synthetic Inventory REST API"]
 ```
 
-The bridge runs as one process. The synthetic Orders API has a separate loopback HTTP listener, so tool calls exercise real HTTP serialization, encoding, status handling, and timeouts. The console manages approvals through the REST API. The same catalog controls MCP discovery and invocation.
+The bridge runs as one process. Each synthetic API runs on its own loopback HTTP listener. Tool calls exercise real HTTP serialization, encoding, status handling, and timeouts. The console selects a source and manages its approvals through the REST API. The source catalog controls MCP discovery and invocation.
 
 [Detailed architecture, request sequence, security boundaries, and design decisions](docs/architecture.md)
 
@@ -55,7 +56,7 @@ Or use Docker Engine 28 or later, Docker Compose, and OpenSSL.
 ./scripts/demo.sh --compose
 ```
 
-Compose publishes the app on the host's IPv4 loopback interface. The synthetic upstream stays inside the container on its own loopback listener. Use `SERVER_PORT=8081` before either command to change the listener. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
+Compose publishes the app on the host's IPv4 loopback interface. Both synthetic upstreams stay inside the container on their own loopback listeners. Use `SERVER_PORT=8081` before either command to change the listener. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
 
 ### Walk through a real tool call
 
@@ -83,6 +84,14 @@ The client discovers `orders_getOrder` and returns a structured order from the f
 
 The `tag` is encoded across the REST boundary and echoed exactly. For a fully scripted smoke test, set the generated `APIBRIDGE_ADMIN_TOKEN` and `APIBRIDGE_TOOL_TOKEN` in a separate shell and run `./scripts/verify-demo.sh`. The script imports the sample, approves both routes, and invokes them. Stop the demo with Ctrl+C.
 
+To try the second source, select **Inventory** in the console, import its demo contract, approve `getStock`, and run:
+
+```sh
+./scripts/mcp-smoke.py --tool getStock --sku SKU-100
+```
+
+The client discovers `inventory_getStock` and returns a synthetic stock record. Switch back to **Orders** to see its separate approvals. The standard Compose smoke script still exercises both legacy Orders tools.
+
 To run the packaged JAR, build with `mvn verify`, supply distinct `APIBRIDGE_ADMIN_TOKEN` and `APIBRIDGE_TOOL_TOKEN` environment variables, and run `java -jar target/apibridge-0.1.0.jar`. Use cryptographically generated tokens of 32–128 letters, digits, underscores, or hyphens.
 
 ## API and MCP contracts
@@ -91,7 +100,8 @@ The management API uses the operator bearer. MCP Streamable HTTP uses the tool b
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /api/v1/imports/demo` | Load the bundled Orders contract |
+| `GET /api/v1/sources` | List configured source IDs |
+| `POST /api/v1/imports/demo` | Load the bundled contract for the selected source |
 | `POST /api/v1/imports/openapi/preview` | Validate a candidate and inspect projected approvals and revocations |
 | `POST /api/v1/imports/openapi` | Validate and replace the catalog with an uploaded JSON contract |
 | `GET /api/v1/operations` | List declared operations and approvals |
@@ -100,7 +110,7 @@ The management API uses the operator bearer. MCP Streamable HTTP uses the tool b
 | `GET /api/v1/metrics` | Inspect cumulative outcomes, duration, and rate-limit rejections |
 | `POST /mcp` | Initialize, discover, and invoke tools through MCP |
 
-Preview a compatible contract using the operator token. The response includes candidate operations, projected approvals, approval IDs that would be revoked, the catalog revision, and a server-issued preview token.
+The import, preview, operation list, and approval routes accept an optional `sourceId` query parameter. It defaults to `orders`. Preview a compatible contract using the operator token. The response includes candidate operations, projected approvals, approval IDs that would be revoked, the catalog revision, and a server-issued preview token.
 
 ```sh
 CONTRACT_PATH=src/main/resources/demo/orders.openapi.json
@@ -131,10 +141,11 @@ The 64 KiB upload limit and 64-level nesting limit bound parsing work. Reference
 
 The dashboard sends the returned `catalogRevision` and `previewToken` with the reviewed file. The token is an HMAC over the revision and SHA-256 digest of the raw document, using a process-local key. A concurrent approval or catalog change returns `409 CATALOG_CHANGED`. Different document bytes or an invalid token return `409 PREVIEW_MISMATCH`. Missing either preview header returns `400 PREVIEW_REQUIRED`. All rejected imports preserve the catalog and approvals. Direct imports remain available by omitting both headers.
 
-The supported Orders response schemas require route-specific fields and types. MCP discovery advertises the fixed JSON output schemas. The bridge validates successful upstream objects against those schemas and returns `INVALID_UPSTREAM_RESPONSE` for incompatible payloads.
+The supported fixture response schemas require route-specific fields and types. MCP discovery advertises the fixed JSON output schemas. The bridge validates successful upstream objects against those schemas and returns `INVALID_UPSTREAM_RESPONSE` for incompatible payloads.
 
 - [Management OpenAPI](src/main/resources/static/openapi.yaml), also served at `/openapi.yaml`
 - [Synthetic Orders OpenAPI](src/main/resources/demo/orders.openapi.json)
+- [Synthetic Inventory OpenAPI](src/main/resources/demo/inventory.openapi.json)
 - [MCP tool schemas, discovery, and error behavior](docs/mcp-contract.md)
 
 ## Verification and measured behavior
@@ -143,7 +154,7 @@ The supported Orders response schemas require route-specific fields and types. M
 mvn --batch-mode verify
 ```
 
-The 24 tests cover contract parsing, exact-document preview tokens, atomic imports, stale revision conflicts, credential separation, tool input and output schemas, discovery and revocation, parameter encoding, upstream response validation and failures, concurrent client quotas, and request correlation. GitHub Actions also builds the container, starts the Compose demo, and invokes both tools.
+The tests cover contract parsing, exact-document preview tokens, atomic imports, stale revision conflicts, credential separation, tool input and output schemas, discovery and revocation, parameter encoding, upstream response validation and failures, concurrent client quotas, and request correlation. GitHub Actions also builds the container, starts the Compose demo, and invokes both Orders tools.
 
 The import-preview increment passed browser verification for valid imports, malformed JSON, and concurrent approval changes. An MCP client then discovered and called the retained tool. [Feature PR and verification](https://github.com/Avi1405/apibridge/pull/4) · [Post-merge CI](https://github.com/Avi1405/apibridge/actions/runs/50890899243)
 
@@ -158,7 +169,7 @@ The following results are from a sequential clean-checkout run on macOS arm64 wi
 
 ## Security, design choices, and scope
 
-- Uploaded contracts are untrusted data. The supported execution subset is two configured Orders GET operations with exact parameter constraints and route-specific output schemas. Tool arguments cannot select an upstream host, request method, or credentials.
+- Uploaded contracts are untrusted data. The supported execution subset is two configured Orders GET operations and one Inventory GET operation with exact parameter constraints and route-specific output schemas. Tool arguments cannot select an upstream host, request method, or credentials.
 - Operator and client bearer tokens have separate scopes. Each configured MCP client receives a configurable 60-second request quota, defaulting to 120 authenticated POSTs.
 - The local service uses a single process with in-memory approvals, quotas, metrics, and audit history. State resets on restart.
 - The design guide describes the additional controls needed for production TLS, identities, durable state, replica-wide quotas, and egress policy.

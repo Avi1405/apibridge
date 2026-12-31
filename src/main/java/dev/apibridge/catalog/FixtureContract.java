@@ -24,7 +24,7 @@ import io.swagger.v3.parser.core.models.ParseOptions;
 import org.springframework.stereotype.Component;
 
 @Component
-class OrdersContract {
+class FixtureContract {
     static final int MAX_BYTES = 64 * 1024;
     private static final int MAX_NESTING_DEPTH = 64;
     private static final Set<String> STRING_SCHEMA_FIELDS = Set.of(
@@ -33,14 +33,14 @@ class OrdersContract {
 
     private final ObjectMapper json;
 
-    OrdersContract(ObjectMapper json) {
+    FixtureContract(ObjectMapper json) {
         this.json = json.copy();
         var factory = this.json.getFactory();
         factory.setStreamReadConstraints(factory.streamReadConstraints().rebuild()
                 .maxNestingDepth(MAX_NESTING_DEPTH).build());
     }
 
-    Candidate read(InputStream input) throws IOException {
+    Candidate read(FixtureSource source, InputStream input) throws IOException {
         byte[] bytes = input.readNBytes(MAX_BYTES + 1);
         if (bytes.length > MAX_BYTES) {
             throw new Rejected(Reason.CONTRACT_TOO_LARGE, "The OpenAPI document exceeds the 65,536-byte size limit.");
@@ -75,11 +75,11 @@ class OrdersContract {
             if (id == null || !id.matches("[A-Za-z][A-Za-z0-9_]{0,40}") || entries.containsKey(id)) {
                 throw new Rejected("Expected a unique, stable operation ID for each operation.");
             }
-            OrderRoute route = null;
-            OrderRoute.Kind kind = OrderRoute.Kind.find(id);
+            FixtureRoute route = null;
+            FixtureRoute.Kind kind = FixtureRoute.Kind.find(source, id);
             if (kind != null) {
                 if (method != PathItem.HttpMethod.GET || !kind.path().equals(path)) {
-                    throw new Rejected("Expected the configured Orders path and GET method for " + kind.operationId() + ".");
+                    throw new Rejected("Expected the configured path and GET method for " + kind.operationId() + ".");
                 }
                 JsonNode declaration = tree.path("paths").path(path).path("get");
                 checkSchemaFields(declaration.path("parameters"));
@@ -90,7 +90,7 @@ class OrdersContract {
             entries.put(id, new Entry(id, method.name(), path, route));
         }));
         if (entries.values().stream().noneMatch(entry -> entry.route() != null)) {
-            throw new Rejected("Expected at least one configured Orders read operation.");
+            throw new Rejected("Expected at least one configured read operation for the selected source.");
         }
         return new Candidate(entries, digest(bytes));
     }
@@ -113,13 +113,13 @@ class OrdersContract {
             var fields = parameter.path("schema").fieldNames();
             while (fields.hasNext()) {
                 if (!STRING_SCHEMA_FIELDS.contains(fields.next())) {
-                    throw new Rejected("Unsupported Orders parameter schema keyword.");
+                    throw new Rejected("Unsupported parameter schema keyword.");
                 }
             }
         }
     }
 
-    private void checkResponseSchema(OrderRoute.Kind kind, JsonNode declaration) {
+    private void checkResponseSchema(FixtureRoute.Kind kind, JsonNode declaration) {
         var expected = kind.responseSchema();
         if (!(declaration instanceof ObjectNode schema)) {
             throw incompatibleResponse();
@@ -167,54 +167,54 @@ class OrdersContract {
     }
 
     private static Rejected incompatibleResponse() {
-        return new Rejected("Orders response schema disagrees with execution policy.");
+        return new Rejected("Response schema disagrees with execution policy.");
     }
 
-    private OrderRoute mapReadOperation(OrderRoute.Kind kind, PathItem item, Operation operation) {
+    private FixtureRoute mapReadOperation(FixtureRoute.Kind kind, PathItem item, Operation operation) {
         if (item.getParameters() != null || operation.getRequestBody() != null
                 || operation.getCallbacks() != null || operation.getParameters() == null
                 || operation.getParameters().size() != 2 || operation.getResponses() == null
                 || operation.getResponses().get("200") == null
                 || operation.getResponses().get("200").getContent() == null
                 || !operation.getResponses().get("200").getContent().containsKey("application/json")) {
-            throw new Rejected("Unsupported Orders operation.");
+            throw new Rejected("Unsupported read operation.");
         }
 
         Map<String, Parameter> parameters = new HashMap<>();
         for (Parameter parameter : operation.getParameters()) {
             if (Boolean.TRUE.equals(parameter.getAllowReserved()) || parameter.getContent() != null
                     || parameters.putIfAbsent(parameter.getName(), parameter) != null) {
-                throw new Rejected("Unsupported Orders parameters.");
+                throw new Rejected("Unsupported operation parameters.");
             }
         }
-        Parameter path = parameters.get("orderId");
+        Parameter path = parameters.get(kind.idParameter());
         Parameter query = parameters.get("tag");
         if (path == null || query == null || !"path".equals(path.getIn()) || !"query".equals(query.getIn())
                 || !Boolean.TRUE.equals(path.getRequired()) || Boolean.TRUE.equals(query.getRequired())
                 || path.getStyle() != Parameter.StyleEnum.SIMPLE || Boolean.TRUE.equals(path.getExplode())
                 || query.getStyle() != Parameter.StyleEnum.FORM || Boolean.FALSE.equals(query.getExplode())) {
-            throw new Rejected("Expected a required order ID and optional tag.");
+            throw new Rejected("Expected the configured required path parameter and optional tag.");
         }
 
-        var orderId = stringSchema(path);
+        var id = stringSchema(path);
         var tag = stringSchema(query);
-        if (!orderId.equals(new OrderRoute.ParameterSchema(1, 32, OrderRoute.ORDER_ID_PATTERN))
-                || !tag.equals(new OrderRoute.ParameterSchema(1, 64, null))) {
-            throw new Rejected("Orders parameter constraints disagree with execution policy.");
+        if (!id.equals(new FixtureRoute.ParameterSchema(1, 32, FixtureRoute.ID_PATTERN))
+                || !tag.equals(new FixtureRoute.ParameterSchema(1, 64, null))) {
+            throw new Rejected("Parameter constraints disagree with execution policy.");
         }
-        return new OrderRoute(kind, orderId, tag);
+        return new FixtureRoute(kind, id, tag);
     }
 
-    private OrderRoute.ParameterSchema stringSchema(Parameter parameter) {
+    private FixtureRoute.ParameterSchema stringSchema(Parameter parameter) {
         var schema = parameter.getSchema();
         if (schema == null || !"string".equals(schema.getType())
                 || schema.getMinLength() == null || schema.getMaxLength() == null) {
             throw new Rejected("Expected a bounded string parameter.");
         }
-        return new OrderRoute.ParameterSchema(schema.getMinLength(), schema.getMaxLength(), schema.getPattern());
+        return new FixtureRoute.ParameterSchema(schema.getMinLength(), schema.getMaxLength(), schema.getPattern());
     }
 
-    record Entry(String operationId, String method, String path, OrderRoute route) {}
+    record Entry(String operationId, String method, String path, FixtureRoute route) {}
 
     record Candidate(Map<String, Entry> entries, String digest) {}
 

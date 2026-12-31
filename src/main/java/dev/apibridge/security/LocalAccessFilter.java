@@ -11,7 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.apibridge.admin.ApiProblem;
 import dev.apibridge.execution.BridgeMetrics;
 import dev.apibridge.mcp.McpRequest;
-import dev.apibridge.mcp.OrdersToolServer;
+import dev.apibridge.mcp.BridgeToolServer;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -78,7 +78,7 @@ class LocalAccessFilter extends OncePerRequestFilter {
 
         List<String> authorizations = Collections.list(request.getHeaders("Authorization"));
         String token = authorizations.size() == 1 ? bearerToken(authorizations.getFirst()) : null;
-        if (OrdersToolServer.PATH.equals(path)) {
+        if (BridgeToolServer.PATH.equals(path)) {
             ToolClients.Client client = toolClients.authenticate(token);
             if (client == null) {
                 unauthorized(response);

@@ -14,7 +14,7 @@ paths:
       summary: List source IDs configured by the application.
       responses:
         '200':
-          description: Configured source IDs, including the default Orders source
+          description: Configured source IDs, including Orders and Inventory
           content:
             application/json:
               schema:
@@ -29,7 +29,7 @@ paths:
   /api/v1/imports/demo:
     post:
       operationId: importDemo
-      summary: Import the bundled Orders contract into an empty catalog.
+      summary: Import the bundled contract for the selected source into an empty catalog.
       description: If the selected source already has a catalog, return it with its current approvals.
       parameters:
         - $ref: '#/components/parameters/SourceId'
@@ -42,13 +42,14 @@ paths:
   /api/v1/imports/openapi:
     post:
       operationId: uploadOpenApi
-      summary: Replace the catalog with an Orders OpenAPI 3.0 JSON document.
+      summary: Replace the selected catalog with a compatible OpenAPI 3.0 JSON document.
       description: |
         Submit the raw JSON document as application/json, up to 65,536 bytes and 64 nesting levels.
         This endpoint accepts uncompressed request bodies.
-        Include one or both supported fixture routes with the sample parameter and response schemas.
-        The supported routes are getOrder at GET /orders/{orderId} and
-        getOrderStatus at GET /orders/{orderId}/status. Server URLs and descriptions are inert.
+        Include at least one supported route for the selected source with the sample schemas.
+        Orders supports getOrder at GET /orders/{orderId} and getOrderStatus at
+        GET /orders/{orderId}/status. Inventory supports getStock at GET /inventory/{sku}.
+        Server URLs and descriptions are inert. Importing a contract cannot select an origin.
         Successful replacements preserve approval for equivalent routes and revoke omitted routes.
         Rejected uploads leave the catalog and approvals unchanged.
         Call the preview endpoint first to review approval changes, then send the exact same
@@ -257,7 +258,7 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
     InvalidOpenApi:
-      description: Invalid OpenAPI document, unsupported version, reference, or incompatible Orders input or response schema (INVALID_OPENAPI)
+      description: Invalid OpenAPI document, unsupported version, reference, or incompatible fixture input or response schema (INVALID_OPENAPI)
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
